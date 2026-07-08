@@ -17,6 +17,21 @@ class MetricsManager:
             "pred_error": []
         }
         
+    def reset(self):
+        self.metrics = {
+            "delay": [],
+            "throughput": [],
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "success": 0,
+            "failed": 0,
+            "energy": [],
+            "loads": [],
+            "migration_success": 0,
+            "migration_failed": 0,
+            "pred_error": []
+        }
+        
     def log_slot(self, delay, throughput, chits, cmiss, success, fail, energy, load_std, m_succ, m_fail, pred_err):
         self.metrics["delay"].append(delay)
         self.metrics["throughput"].append(throughput)

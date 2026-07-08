@@ -2,8 +2,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-class MultiScaleMixing(nn.Module):
-    """Simple Multi-Scale Time Mixing Block."""
+class TrueMultiScaleMixing(nn.Module):
+    """True Multi-Scale Time Mixing Block with AvgPool1d."""
     def __init__(self, d_model, seq_len, d_ff, dropout):
         super().__init__()
         self.time_mix = nn.Sequential(
@@ -18,24 +18,53 @@ class MultiScaleMixing(nn.Module):
             nn.Dropout(dropout),
             nn.Linear(d_ff, d_model)
         )
+        
+        # Macro scale
+        macro_seq_len = seq_len // 2
+        self.pool2 = nn.AvgPool1d(kernel_size=2, stride=2)
+        self.mix_macro = nn.Sequential(
+            nn.Linear(macro_seq_len, d_ff),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(d_ff, macro_seq_len)
+        )
+        
         self.norm1 = nn.LayerNorm(d_model)
         self.norm2 = nn.LayerNorm(d_model)
+        self.norm3 = nn.LayerNorm(d_model)
         self.dropout = nn.Dropout(dropout)
 
     def forward(self, x):
         # x: (batch, seq_len, d_model)
         
-        # Time Mixing
+        # Original Resolution
         res = x
         x_time = x.transpose(1, 2) # (batch, d_model, seq_len)
         x_time = self.time_mix(x_time)
         x_time = x_time.transpose(1, 2)
-        x = self.norm1(res + self.dropout(x_time))
+        x1 = self.norm1(res + self.dropout(x_time))
+        
+        # Macro Resolution
+        x_macro = x.transpose(1, 2)
+        x_macro_pooled = self.pool2(x_macro)
+        x_macro_mixed = self.mix_macro(x_macro_pooled)
+        # Upsample using repeat_interleave (since stride=2)
+        x_macro_up = x_macro_mixed.repeat_interleave(2, dim=2)
+        
+        # Handle odd seq_len by slicing if necessary
+        if x_macro_up.size(2) > x.size(1):
+            x_macro_up = x_macro_up[:, :, :x.size(1)]
+        elif x_macro_up.size(2) < x.size(1):
+            # Pad if needed, though usually seq_len is even (e.g. 96)
+            x_macro_up = F.pad(x_macro_up, (0, x.size(1) - x_macro_up.size(2)))
+            
+        x_macro_up = x_macro_up.transpose(1, 2)
+        x = self.norm2(x1 + self.dropout(x_macro_up))
         
         # Feature Mixing
         res = x
         x_feat = self.feature_mix(x)
-        x = self.norm2(res + self.dropout(x_feat))
+        x = self.norm3(res + self.dropout(x_feat))
         
         return x
 
@@ -69,7 +98,7 @@ class TimeMixerModel(nn.Module):
         
         # Mixing Layers
         self.layers = nn.ModuleList([
-            MultiScaleMixing(d_model, seq_len, d_ff, dropout)
+            TrueMultiScaleMixing(d_model, seq_len, d_ff, dropout)
             for _ in range(layers)
         ])
         
@@ -77,8 +106,8 @@ class TimeMixerModel(nn.Module):
         # We project the time dimension from seq_len to pred_len
         self.time_proj = nn.Linear(seq_len, pred_len)
         
-        # Projection to output features
-        self.feature_proj = nn.Linear(d_model, c_out)
+        # Projection to output features (output * 2 for mean and variance)
+        self.feature_proj = nn.Linear(d_model, c_out * 2)
 
     def forward(self, x: torch.Tensor, x_dec: torch.Tensor = None) -> torch.Tensor:
         """
@@ -98,6 +127,15 @@ class TimeMixerModel(nn.Module):
         x = x.transpose(1, 2) # (B, pred_len, d_model)
         
         # Project Features
-        out = self.feature_proj(x) # (B, pred_len, c_out)
+        out = self.feature_proj(x) # (B, pred_len, c_out * 2)
         
-        return out
+        # Split into mean and variance
+        mean, log_var = torch.chunk(out, chunks=2, dim=-1)
+        
+        # Mean constraint: Apply ReLU for non-negativity constraint
+        mean = F.relu(mean)
+        
+        # Ensure variance is strictly positive
+        variance = F.softplus(log_var)
+        
+        return mean, variance

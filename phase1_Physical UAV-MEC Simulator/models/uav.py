@@ -11,7 +11,8 @@ Queuing models:
 """
 
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Deque
+from collections import deque
 import math
 
 import config
@@ -36,9 +37,9 @@ class UAV:
     current_sinr: float = 0.0
 
     # ── Runtime state ──
-    upload_queue: List = field(default_factory=list)    # tasks currently uploading
-    comm_queue: List = field(default_factory=list)      # tasks waiting to upload (bandwidth bottleneck)
-    task_queue: List = field(default_factory=list)      # tasks waiting to be processed (computation)
+    upload_queue: Deque = field(default_factory=deque)    # tasks currently uploading
+    comm_queue: Deque = field(default_factory=deque)      # tasks waiting to upload (bandwidth bottleneck)
+    task_queue: Deque = field(default_factory=deque)      # tasks waiting to be processed (computation)
     current_load: int = 0                               # number of tasks in compute queue
     total_processed: int = 0                            # total tasks processed over simulation
     total_cpu_time: float = 0.0                         # total CPU time consumed (seconds)
@@ -91,13 +92,14 @@ class UAV:
         Returns (uploaded_this_slot, dropped_this_slot)
         """
         remaining_bw = config.MAX_BANDWIDTH_PER_SLOT
-        unprocessed_comm = []
+        unprocessed_comm = deque()
         uploaded_this_slot = []
         dropped_this_slot = []
         
         self.total_upload_time = 0.0
         
-        for task in self.comm_queue:
+        while self.comm_queue:
+            task = self.comm_queue.popleft()
             wait_time = (time_slot - task.generation_time) * config.TIME_SLOT_DURATION
             
             # Check for timeout before upload
@@ -108,6 +110,12 @@ class UAV:
                 dropped_this_slot.append(task)
                 continue
                 
+            # MDDQN Hook: Only process tasks whose users are authorized
+            if hasattr(self, '_mddqn_authorized_users') and self._mddqn_authorized_users is not None:
+                if task.user_id not in self._mddqn_authorized_users:
+                    unprocessed_comm.append(task)
+                    continue
+                    
             if task.task_size <= remaining_bw:
                 # Task fully uploads this slot
                 base_upload_time = task.task_size / (self.bandwidth * math.log2(1 + self.current_sinr)) if self.current_sinr > 0 else (task.task_size / 1e6) # fallback
@@ -127,6 +135,11 @@ class UAV:
         self.comm_queue = unprocessed_comm
         self.current_load = len(self.task_queue)
         self.slot_upload_time = self.total_upload_time
+        
+        # Clear MDDQN mask for next slot
+        if hasattr(self, '_mddqn_authorized_users'):
+            self._mddqn_authorized_users = None
+            
         return uploaded_this_slot, dropped_this_slot
 
     def process_tasks(self, time_slot: int) -> tuple:
@@ -161,42 +174,81 @@ class UAV:
         # Max cycles this UAV can process in one slot
         remaining_cycles = active_cpu_capacity * config.TIME_SLOT_DURATION
         
-        unprocessed_queue = []
+        unprocessed_queue = deque()
 
-        for task in self.task_queue:
-            # Wait time since upload completed
-            compute_wait_time = (time_slot - task.upload_completion_time) * config.TIME_SLOT_DURATION
+        # Continuous Execution for STD3 if fractions are provided
+        if hasattr(self, '_std3_fractions') and self._std3_fractions is not None:
+            active_tasks = list(self.task_queue)[:len(self._std3_fractions)]
             
-            # Check timeout in compute queue
-            if task.communication_delay + compute_wait_time > task.deadline:
-                task.processing_delay = compute_wait_time
-                task.success = False
-                task.compute_total_delay()
-                dropped.append(task)
-                continue
+            for i, task in enumerate(active_tasks):
+                beta = self._std3_fractions[i]
+                compute_wait_time = (time_slot - task.upload_completion_time) * config.TIME_SLOT_DURATION
                 
-            if task.cpu_cycles <= remaining_cycles:
-                # Process task
-                is_cached = hasattr(self, 'cached_services') and task.service_type in self.cached_services
-                own_proc_time = compute_processing_delay(task, self, active_cpu_capacity=active_cpu_capacity, is_cached=is_cached)
+                if task.communication_delay + compute_wait_time > task.deadline:
+                    task.processing_delay = compute_wait_time
+                    task.success = False
+                    task.compute_total_delay()
+                    dropped.append(task)
+                    self.task_queue.remove(task)
+                    continue
+                    
+                allocated_cycles = active_cpu_capacity * beta * config.TIME_SLOT_DURATION
+                task.cpu_cycles -= allocated_cycles
+                
+                own_proc_time = allocated_cycles / active_cpu_capacity if active_cpu_capacity > 0 else 0
                 cumulative_proc_time += own_proc_time
-                remaining_cycles -= task.cpu_cycles
+                remaining_cycles -= allocated_cycles
+                
+                if task.cpu_cycles <= 0:
+                    task.processing_delay = compute_wait_time + cumulative_proc_time
+                    task.compute_total_delay()
+                    self.total_cpu_time += own_proc_time
+                    self.slot_cpu_time += own_proc_time
+                    self.total_processed += 1
+                    self.slot_processed += 1
+                    processed.append(task)
+                    self.task_queue.remove(task)
+            
+            self._std3_fractions = None # Clear mask for next slot
+            
+        else:
+            # Standard FCFS fallback
+            while self.task_queue:
+                task = self.task_queue.popleft()
+                # Wait time since upload completed
+                compute_wait_time = (time_slot - task.upload_completion_time) * config.TIME_SLOT_DURATION
+                
+                # Check timeout in compute queue
+                if task.communication_delay + compute_wait_time > task.deadline:
+                    task.processing_delay = compute_wait_time
+                    task.success = False
+                    task.compute_total_delay()
+                    dropped.append(task)
+                    continue
+                    
+                if task.cpu_cycles <= remaining_cycles:
+                    # Process task
+                    is_cached = getattr(task, 'is_cached', False) or (hasattr(self, 'cached_services') and task.service_type in self.cached_services)
+                    own_proc_time = compute_processing_delay(task, self, active_cpu_capacity=active_cpu_capacity, is_cached=is_cached)
+                    cumulative_proc_time += own_proc_time
+                    remaining_cycles -= task.cpu_cycles
+    
+                    # The task's effective processing delay includes waiting
+                    task.processing_delay = compute_wait_time + cumulative_proc_time
+                    task.compute_total_delay()
+    
+                    self.total_cpu_time += own_proc_time
+                    self.slot_cpu_time += own_proc_time
+                    self.total_processed += 1
+                    self.slot_processed += 1
+                    processed.append(task)
+                else:
+                    # Capacity reached, keep remaining tasks in queue for next slot
+                    unprocessed_queue.append(task)
+    
+            # Update Queues
+            self.task_queue = unprocessed_queue
 
-                # The task's effective processing delay includes waiting
-                task.processing_delay = compute_wait_time + cumulative_proc_time
-                task.compute_total_delay()
-
-                self.total_cpu_time += own_proc_time
-                self.slot_cpu_time += own_proc_time
-                self.total_processed += 1
-                self.slot_processed += 1
-                processed.append(task)
-            else:
-                # Capacity reached, keep remaining tasks in queue for next slot
-                unprocessed_queue.append(task)
-
-        # Update Queues
-        self.task_queue = unprocessed_queue
         self.upload_queue.clear()
         
         # Update current slot load
@@ -243,6 +295,32 @@ class UAV:
         self.remaining_battery = config.INITIAL_BATTERY
         self.current_interference = 0.0
         self.current_sinr = 0.0
+
+    def get_twin_state(self) -> dict:
+        """Extract a lightweight primitive-only state dictionary for the Digital Twin."""
+        return {
+            "uav_id": self.uav_id,
+            "x": round(self.x, 2),
+            "y": round(self.y, 2),
+            "z": round(self.z, 2),
+            "cpu_capacity": self.cpu_capacity,
+            "remaining_battery": round(self.remaining_battery, 2),
+            "current_sinr": round(self.current_sinr, 2),
+            "current_load": self.current_load,
+            "upload_queue_len": len(self.upload_queue),
+            "comm_queue_len": len(self.comm_queue),
+            "task_queue_len": len(self.task_queue),
+            "slot_cpu_time": round(self.slot_cpu_time, 4),
+            "slot_upload_time": round(self.slot_upload_time, 4)
+        }
+
+    def apply_mddqn_mask(self, authorized_user_ids: set):
+        """Phase 8 MDDQN: Provide set of user_ids authorized to use uplink this slot."""
+        self._mddqn_authorized_users = authorized_user_ids
+        
+    def apply_std3_fractions(self, fractions: list):
+        """Phase 9 STD3: Provide CPU fractions for active tasks."""
+        self._std3_fractions = fractions
 
     def __repr__(self) -> str:
         return (

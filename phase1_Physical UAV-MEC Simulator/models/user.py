@@ -121,6 +121,17 @@ class User:
         }
         return rates[self.traffic_state]
 
+    def get_twin_state(self) -> dict:
+        """Extract a lightweight primitive-only state dictionary for the Digital Twin."""
+        return {
+            "user_id": self.user_id,
+            "x": round(self.x, 2),
+            "y": round(self.y, 2),
+            "traffic_state": self.traffic_state,
+            "dynamic_arrival_rate": round(self.dynamic_task_arrival_rate, 4),
+            "associated_uav": self.associated_uav
+        }
+
     def __repr__(self) -> str:
         return (
             f"User(id={self.user_id}, pos=({self.x:.0f},{self.y:.0f}), "

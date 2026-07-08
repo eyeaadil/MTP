@@ -4,47 +4,47 @@ def get_ablation_cases():
     """Returns the 5 ablation study cases defined by the user."""
     return {
         "Case 1 (No Twin)": {
-            "twin": False, "pred_cache": False, "pred_migration": False, 
-            "hkpso": False, "mddqn": False, "std3": False
+            "caching_policy": "LRU", "migration_policy": "Reactive", 
+            "deployment_policy": "Fixed", "scheduling_policy": "FCFS", "allocation_policy": "Equal"
         },
         "Case 2 (No Scenarios)": {
-            "twin": True, "pred_cache": False, "pred_migration": True, 
-            "hkpso": True, "mddqn": True, "std3": True
+            "caching_policy": "Predictive", "migration_policy": "Predictive", 
+            "deployment_policy": "HKPSO", "scheduling_policy": "MDDQN", "allocation_policy": "STD3"
         },
         "Case 3 (No Cache)": {
-            "twin": True, "pred_cache": False, "pred_migration": True, 
-            "hkpso": True, "mddqn": True, "std3": True
+            "caching_policy": "None", "migration_policy": "Predictive", 
+            "deployment_policy": "HKPSO", "scheduling_policy": "MDDQN", "allocation_policy": "STD3"
         },
         "Case 4 (No Migration)": {
-            "twin": True, "pred_cache": True, "pred_migration": False, 
-            "hkpso": True, "mddqn": True, "std3": True
+            "caching_policy": "Predictive", "migration_policy": "Reactive", 
+            "deployment_policy": "HKPSO", "scheduling_policy": "MDDQN", "allocation_policy": "STD3"
         },
         "Case 5 (Proposed Framework)": {
-            "twin": True, "pred_cache": True, "pred_migration": True, 
-            "hkpso": True, "mddqn": True, "std3": True
+            "caching_policy": "Predictive", "migration_policy": "Predictive", 
+            "deployment_policy": "HKPSO", "scheduling_policy": "MDDQN", "allocation_policy": "STD3"
         }
     }
     
 def get_paper_baselines():
     return {
         "Reactive MEC": {
-            "twin": False, "pred_cache": False, "pred_migration": False, 
-            "hkpso": False, "mddqn": False, "std3": False
+            "caching_policy": "LRU", "migration_policy": "Reactive", 
+            "deployment_policy": "Fixed", "scheduling_policy": "FCFS", "allocation_policy": "Equal"
         },
         "LRU Cache": {
-            "twin": False, "pred_cache": False, "pred_migration": True, 
-            "hkpso": True, "mddqn": True, "std3": True
+            "caching_policy": "LRU", "migration_policy": "Predictive", 
+            "deployment_policy": "HKPSO", "scheduling_policy": "MDDQN", "allocation_policy": "STD3"
         },
         "Reactive Migration": {
-            "twin": True, "pred_cache": True, "pred_migration": False, 
-            "hkpso": True, "mddqn": True, "std3": True
+            "caching_policy": "Predictive", "migration_policy": "Reactive", 
+            "deployment_policy": "HKPSO", "scheduling_policy": "MDDQN", "allocation_policy": "STD3"
         },
         "Base Paper (HKPSO+MDDQN+STD3)": {
-            "twin": False, "pred_cache": False, "pred_migration": False, 
-            "hkpso": True, "mddqn": True, "std3": True
+            "caching_policy": "LRU", "migration_policy": "Reactive", 
+            "deployment_policy": "HKPSO", "scheduling_policy": "MDDQN", "allocation_policy": "STD3"
         },
         "Proposed (Generative Twin)": {
-            "twin": True, "pred_cache": True, "pred_migration": True, 
-            "hkpso": True, "mddqn": True, "std3": True
+            "caching_policy": "Predictive", "migration_policy": "Predictive", 
+            "deployment_policy": "HKPSO", "scheduling_policy": "MDDQN", "allocation_policy": "STD3"
         }
     }

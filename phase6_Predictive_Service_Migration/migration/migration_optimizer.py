@@ -92,6 +92,14 @@ class MigrationOptimizer:
                 target_uav = None
                 for tgt in underloaded_sorted:
                     if tgt != src_uav and not registry.get_service_location(svc_name) == tgt:
+                        src_demand = expected_demand.get(src_uav, 0)
+                        tgt_demand = expected_demand.get(tgt, 0)
+                        expected_requests_saved = src_demand - tgt_demand 
+                        estimated_benefit_seconds = expected_requests_saved * 0.02 # Assuming 20ms mesh penalty saved per request
+                        
+                        if estimated_benefit_seconds < (transfer_cost + MigrationOptimizer.MIN_BENEFIT_THRESHOLD):
+                            continue # Skip this target, the transfer downtime is worse than the relay penalty
+                            
                         target_uav = tgt
                         break
 

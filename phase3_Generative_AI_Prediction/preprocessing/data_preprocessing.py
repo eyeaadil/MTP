@@ -68,7 +68,7 @@ class DataPreprocessor:
         self.output_columns = None
         self.output_indices = None  # positions of output_columns within feature_columns
         self.removed_features = []  # List of dicts with keys 'feature' and 'reason'
-        self.target_features_count = 80  # Target number of features to keep
+        self.target_features_count = 12  # Target number of features to keep
 
     def _check_data_quality(self, df: pd.DataFrame, output_dir: str):
         """Perform data quality checks, print summary, and save to JSON."""

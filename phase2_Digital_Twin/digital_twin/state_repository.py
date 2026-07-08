@@ -11,6 +11,7 @@ import os
 import json
 import csv
 from typing import List, Optional
+from collections import deque
 
 from digital_twin.twin_state import TwinNetworkState
 
@@ -18,8 +19,9 @@ from digital_twin.twin_state import TwinNetworkState
 class StateRepository:
     """Stores chronological TwinNetworkState snapshots."""
 
-    def __init__(self):
-        self.state_history: List[TwinNetworkState] = []
+    def __init__(self, max_history: int = 1000):
+        # Automatically drops the oldest states when full
+        self.state_history = deque(maxlen=max_history)
 
     def add_state(self, state: TwinNetworkState) -> None:
         self.state_history.append(state)

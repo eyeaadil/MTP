@@ -9,7 +9,8 @@ from evaluation.baselines import Baselines
 from evaluation.dashboard import EvalDashboard
 
 def evaluate_method(env: SchedulingEnv, method: str, model: MDDQN = None, use_future: bool = True) -> dict:
-    state = env.reset()
+    env.reset()
+    state = env._get_state(use_future=use_future)
     rr_idx = 0
     info = {"success": 0, "failed": 0, "throughput": 0.0, "avg_delay": 0.0, "load": 0.0}
     
@@ -26,16 +27,7 @@ def evaluate_method(env: SchedulingEnv, method: str, model: MDDQN = None, use_fu
         elif method == "RoundRobin":
             action, rr_idx = Baselines.get_round_robin_action(env, mask, rr_idx)
         elif method in ["Base_MDDQN", "Future_Aware_MDDQN"]:
-            if not use_future:
-                # Zero out future features to simulate Base MDDQN
-                state_copy = state.copy()
-                # future features are at indices: N*3 + 4 to N*3 + 7
-                idx = env.num_users * 3 + 4
-                state_copy[idx:idx+3] = 0.0
-                state_copy[idx+3:idx+7] = 0.0 # also zero out scenarios
-                state_tensor = torch.FloatTensor(state_copy).unsqueeze(0)
-            else:
-                state_tensor = torch.FloatTensor(state).unsqueeze(0)
+            state_tensor = torch.FloatTensor(state).unsqueeze(0)
                 
             with torch.no_grad():
                 q_values = model(state_tensor).squeeze(0).numpy()
@@ -48,7 +40,7 @@ def evaluate_method(env: SchedulingEnv, method: str, model: MDDQN = None, use_fu
                     action[selected] = 1.0
                     
         next_state, reward, done, info = env.step(action)
-        state = next_state
+        state = env._get_state(use_future=use_future)
         total_load += info["load"]
         
     total_tasks = info["success"] + info["failed"]

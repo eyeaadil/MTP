@@ -87,8 +87,20 @@ class CacheDecisionEngine:
                              if getattr(s, 'congestion_level', 'Low') == 'High')
         return aggressive if high_risk_prob >= 0.2 else default
 
+    def derive_popularity_from_scenarios(self, scenarios: List) -> Dict[str, float]:
+        """Calculate expected popularity using Phase 4 scenario probabilities."""
+        expected_pop = defaultdict(float)
+        for sc in scenarios:
+            for svc_name, counts in sc.service_popularity.items():
+                # Expected value = Probability * Predicted Demand
+                max_demand = max(counts) if counts else 0
+                expected_pop[svc_name] += (sc.probability * max_demand)
+        return dict(expected_pop)
+
     def build_cooperative_plan(self, uav_caches: List[UAVCache],
-                               expected_pop: Dict[str, float]):
+                               expected_pop: Dict[str, float],
+                               predicted_hotspot: Tuple[float, float] = None,
+                               env_uavs: List = None):
         """
         Two-pass greedy cooperative placement:
 
@@ -107,12 +119,20 @@ class CacheDecisionEngine:
         Returns:
             (coverage, replicas) — both Dict[uav_id, List[service_name]].
         """
+        import math
         ranked = sorted(expected_pop.items(), key=lambda kv: kv[1], reverse=True)
 
         coverage: Dict[int, List[str]] = {c.uav_id: [] for c in uav_caches}
         replicas: Dict[int, List[str]] = {c.uav_id: [] for c in uav_caches}
         used: Dict[int, float] = {c.uav_id: 0.0 for c in uav_caches}
         caps: Dict[int, float] = {c.uav_id: c.capacity_gb for c in uav_caches}
+
+        closest_uav_id = None
+        if predicted_hotspot and env_uavs:
+            hx, hy = predicted_hotspot
+            distances = [(u.uav_id, math.hypot(u.x - hx, u.y - hy)) for u in env_uavs if u.uav_id in caps]
+            if distances:
+                closest_uav_id = min(distances, key=lambda x: x[1])[0]
 
         # Pass 1 — network-wide coverage, one copy per service. Cold
         # (zero-forecast) services are still covered when space allows:
@@ -123,7 +143,12 @@ class CacheDecisionEngine:
             candidates = [uid for uid in coverage if used[uid] + size <= caps[uid]]
             if not candidates:
                 continue
-            target = min(candidates, key=lambda uid: used[uid])
+            
+            if closest_uav_id is not None and closest_uav_id in candidates:
+                target = closest_uav_id
+            else:
+                target = min(candidates, key=lambda uid: used[uid])
+                
             coverage[target].append(svc_name)
             used[target] += size
 

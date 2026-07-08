@@ -9,7 +9,8 @@ from resource_allocation.allocation_baselines import AllocationBaselines
 from resource_allocation.allocation_dashboard import AllocationDashboard
 
 def evaluate_method(env: AllocationEnv, method: str, model: STD3Actor = None, use_future: bool = True) -> tuple:
-    state = env.reset()
+    env.reset()
+    state = env._get_state(use_future=use_future)
     allocation_history = []
     
     for _ in range(env.max_time_slots):
@@ -18,42 +19,13 @@ def evaluate_method(env: AllocationEnv, method: str, model: STD3Actor = None, us
         elif method == "Random":
             action = AllocationBaselines.get_random_allocation(env.k_max)
         elif method in ["Base_STD3", "Future_Aware_STD3"]:
-            if not use_future:
-                # Zero out future features to simulate Base STD3
-                state_copy = state.copy()
-                # future features are at indices: K*3 + 1 to K*3 + 3
-                idx = env.k_max * 3 + 1
-                state_copy[idx:idx+3] = 0.0
-                state_tensor = torch.FloatTensor(state_copy).unsqueeze(0)
-            else:
-                state_tensor = torch.FloatTensor(state).unsqueeze(0)
-                
+            state_tensor = torch.FloatTensor(state).unsqueeze(0)
             with torch.no_grad():
-                # STD3 outputs a continuous vector for K items
-                action_logits = model(state_tensor).squeeze(0).numpy()
-                
-                # Create mask for active tasks
-                mask = np.zeros(env.k_max)
-                active_count = 0
-                for i in range(env.k_max):
-                    if env.task_states[i, 0] == 1:
-                        mask[i] = 1.0
-                        active_count += 1
-                        
-                # If there are no active tasks, just equalize (model doesn't matter)
-                if active_count == 0:
-                    action = AllocationBaselines.get_equal_allocation(env.k_max)
-                else:
-                    # Mask out inactive tasks
-                    action_logits[mask == 0] = -1e9
-                    
-                    # Apply softmax to get allocation fractions (0-1 summing to 1) for active tasks
-                    exp_a = np.exp(action_logits - np.max(action_logits)) # numerical stability
-                    action = exp_a / np.sum(exp_a)
+                action = model(state_tensor).squeeze(0).numpy()
                 
         allocation_history.append(action)
         next_state, reward, done, info = env.step(action)
-        state = next_state
+        state = env._get_state(use_future=use_future)
         
     total_tasks = info["success"] + info["failed"]
     success_rate = (info["success"] / total_tasks * 100.0) if total_tasks > 0 else 0.0

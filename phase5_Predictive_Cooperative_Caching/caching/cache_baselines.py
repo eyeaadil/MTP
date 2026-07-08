@@ -176,13 +176,7 @@ class CachingSimulationWrapper:
         base_lambda += self.env.rng.normal(0, config.TASK_ARRIVAL_RATE * 0.2)
         return max(0.01, base_lambda)
 
-    def _serve_from_cache(self, task, user, uav, cache_latency: float) -> None:
-        """Cache hit: bypass the upload/CPU pipeline entirely."""
-        raw_upload = compute_raw_upload_time(user, uav, task)
-        task.communication_delay = raw_upload + cache_latency
-        task.processing_delay = 0.0
-        task.compute_total_delay()
-        self.env.all_tasks.append(task)
+
 
     def _cached_elsewhere(self, service_name: str, uav_id: int) -> bool:
         """True if the service is also held by another UAV's cache."""
@@ -260,12 +254,15 @@ class CachingSimulationWrapper:
                     svc_size = SERVICE_SIZES.get(service_name, 1.0)
                     slot_service_counts[service_name] += 1
 
-                    result, added_delay = self.network.resolve_request(uav.uav_id, service_name)
+                    result, added_delay = self.network.resolve_request(uav.uav_id, service_name, self.env.uavs)
                     self.repo.record_result(t, result, svc_size)
 
                     if result in ("LocalHit", "NeighborHit"):
-                        self._serve_from_cache(task, user, uav, added_delay)
+                        task.is_cached = True
+                        task.fetch_delay = added_delay
+                        uav.add_task(task)
                     else:  # CloudMiss — full pipeline + backhaul fetch latency
+                        task.is_cached = False
                         task.fetch_delay = DELAY_CLOUD_MISS
                         self._insert_after_miss(uav.uav_id, service_name, svc_size)
                         uav.add_task(task)
@@ -297,10 +294,22 @@ class CachingSimulationWrapper:
             # Predictive learning + scenario-steered cooperative replanning.
             if self.method == "Proposed":
                 self.estimator.update(slot_service_counts)
-                self.context['expected_popularities'] = self.estimator.expected_popularities()
+                
+                if self.scenarios:
+                    self.context['expected_popularities'] = self.engine.derive_popularity_from_scenarios(self.scenarios)
+                else:
+                    self.context['expected_popularities'] = self.estimator.expected_popularities()
+                    
                 if t >= self.WARMUP_SLOTS and (t - self.WARMUP_SLOTS) % self.replan_interval == 0:
+                    pred_hotspot = None
+                    if self.scenarios:
+                        hx = sum(sc.probability * sc.hotspot_location[0] for sc in self.scenarios if hasattr(sc, 'hotspot_location'))
+                        hy = sum(sc.probability * sc.hotspot_location[1] for sc in self.scenarios if hasattr(sc, 'hotspot_location'))
+                        pred_hotspot = (hx, hy)
+                        
                     coverage, replicas = self.engine.build_cooperative_plan(
-                        self.uav_caches, self.context['expected_popularities'])
+                        self.uav_caches, self.context['expected_popularities'],
+                        predicted_hotspot=pred_hotspot, env_uavs=self.env.uavs)
                     self.engine.apply_plan(self.uav_caches, coverage, replicas,
                                            self.context['expected_popularities'])
 

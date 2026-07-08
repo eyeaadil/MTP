@@ -6,13 +6,17 @@ class Swarm:
     """
     Orchestrates the population of Particles for the PSO algorithm.
     """
-    def __init__(self, num_particles: int, num_uavs: int, bounds: Tuple[float, float], initial_kmeans: List[Tuple[float, float]] = None):
+    def __init__(self, num_particles: int, num_uavs: int, bounds: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]], initial_kmeans: List[Tuple[float, float]] = None):
         self.num_particles = num_particles
         self.particles = []
         
         # Initialize first particle with K-Means centroids (Hybrid aspect)
         if initial_kmeans:
-            self.particles.append(Particle(num_uavs, bounds, initial_kmeans))
+            initial_3d = []
+            for x, y in initial_kmeans:
+                z = np.random.uniform(bounds[2][0], bounds[2][1])
+                initial_3d.append((x, y, z))
+            self.particles.append(Particle(num_uavs, bounds, initial_3d))
         
         # Initialize remaining particles
         while len(self.particles) < num_particles:
@@ -21,9 +25,10 @@ class Swarm:
                 # 50% chance to be a mutated version of kmeans
                 mutated = []
                 for x, y in initial_kmeans:
-                    mx = np.clip(x + np.random.normal(0, 500), bounds[0], bounds[1])
-                    my = np.clip(y + np.random.normal(0, 500), bounds[0], bounds[1])
-                    mutated.append((mx, my))
+                    mx = np.clip(x + np.random.normal(0, 500), bounds[0][0], bounds[0][1])
+                    my = np.clip(y + np.random.normal(0, 500), bounds[1][0], bounds[1][1])
+                    mz = np.random.uniform(bounds[2][0], bounds[2][1])
+                    mutated.append((mx, my, mz))
                 self.particles.append(Particle(num_uavs, bounds, mutated))
             else:
                 self.particles.append(Particle(num_uavs, bounds))
@@ -55,10 +60,10 @@ class Swarm:
             particle.update_velocity(self.gbest_position, w, c1, c2)
             particle.update_position()
             
-    def get_best_deployment(self) -> List[Tuple[float, float]]:
-        """Returns the best (x,y) positions found for the UAVs."""
+    def get_best_deployment(self) -> List[Tuple[float, float, float]]:
+        """Returns the best (x,y,z) positions found for the UAVs."""
         pos = []
-        num_uavs = len(self.gbest_position) // 2
+        num_uavs = len(self.gbest_position) // 3
         for i in range(num_uavs):
-            pos.append((float(self.gbest_position[i*2]), float(self.gbest_position[i*2 + 1])))
+            pos.append((float(self.gbest_position[i*3]), float(self.gbest_position[i*3 + 1]), float(self.gbest_position[i*3 + 2])))
         return pos

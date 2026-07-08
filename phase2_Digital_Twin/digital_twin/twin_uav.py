@@ -149,6 +149,50 @@ class TwinUAV:
             vy=getattr(uav, 'vy', 0.0),
         )
 
+    def update_from_real_uav(self, uav, elapsed_time: float, num_users: int = 100) -> None:
+        """Update TwinUAV attributes in-place from a real UAV to save reallocation overhead."""
+        import random
+        max_noise = (num_users / 100.0) * 0.002
+        noise = random.uniform(-max_noise, max_noise)
+
+        cpu_util = 0.0
+        if elapsed_time > 0:
+            cpu_util = min(uav.total_cpu_time / elapsed_time, 1.0)
+            cpu_util = max(0.0, min(cpu_util + noise, 1.0))
+
+        bw_util = 0.0
+        if elapsed_time > 0:
+            bw_util = min(uav.total_upload_time / elapsed_time, 1.0)
+
+        time_slot_duration = 1.0
+        slot_cpu_util = min(getattr(uav, 'slot_cpu_time', 0.0) / time_slot_duration, 1.0)
+        slot_cpu_util = max(0.0, min(slot_cpu_util + noise, 1.0))
+        slot_bw_util = min(getattr(uav, 'slot_upload_time', 0.0) / time_slot_duration, 1.0)
+
+        self.x = uav.x
+        self.y = uav.y
+        self.z = uav.z
+        self.cpu_usage = cpu_util
+        self.bandwidth_usage = bw_util
+        self.queue_length = len(uav.task_queue)
+        self.load = uav.current_load
+        self.energy_usage = uav.total_cpu_time * ENERGY_PER_CPU_SECOND
+        self.total_processed = uav.total_processed
+        self.slot_cpu_usage = slot_cpu_util
+        self.slot_bandwidth_usage = slot_bw_util
+        self.slot_queue_length = len(uav.task_queue)
+        self.comm_queue_length = len(uav.comm_queue)
+        self.slot_energy_usage = getattr(uav, 'slot_energy', 0.0)
+        self.remaining_battery = getattr(uav, 'remaining_battery', 100000.0)
+        self.hover_energy = getattr(uav, 'hover_energy', 0.0)
+        self.flight_energy = getattr(uav, 'flight_energy', 0.0)
+        self.comm_energy = getattr(uav, 'comm_energy', 0.0)
+        self.compute_energy = getattr(uav, 'compute_energy', 0.0)
+        self.prev_x = getattr(uav, 'prev_x', uav.x)
+        self.prev_y = getattr(uav, 'prev_y', uav.y)
+        self.vx = getattr(uav, 'vx', 0.0)
+        self.vy = getattr(uav, 'vy', 0.0)
+
     def __repr__(self) -> str:
         return (
             f"TwinUAV(id={self.uav_id}, "

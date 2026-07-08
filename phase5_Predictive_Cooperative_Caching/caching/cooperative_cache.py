@@ -20,12 +20,15 @@ class CooperativeCacheNetwork:
     def __init__(self, uav_caches: List[UAVCache]):
         self.caches = {cache.uav_id: cache for cache in uav_caches}
         
-    def resolve_request(self, requesting_uav_id: int, service_name: str) -> Tuple[str, float]:
+    def resolve_request(self, requesting_uav_id: int, service_name: str, uavs: List = None) -> Tuple[str, float]:
         """
         Resolves a service request.
         Returns: (ResultType, AddedDelay)
         ResultType is one of: "LocalHit", "NeighborHit", "CloudMiss"
         """
+        import math
+        MESH_RANGE = 1000.0  # meters
+        
         # 1. Local Lookup
         local_cache = self.caches.get(requesting_uav_id)
         if local_cache and local_cache.has_service(service_name):
@@ -33,9 +36,18 @@ class CooperativeCacheNetwork:
             return "LocalHit", DELAY_LOCAL_HIT
             
         # 2. Neighbor Lookup
-        # In a real system, we'd check distance. Here we assume all UAVs are connected via mesh.
+        requesting_uav = next((u for u in uavs if u.uav_id == requesting_uav_id), None) if uavs else None
+        
         for uav_id, cache in self.caches.items():
             if uav_id != requesting_uav_id and cache.has_service(service_name):
+                # Check distance if uavs list provided
+                if requesting_uav and uavs:
+                    neighbor_uav = next((u for u in uavs if u.uav_id == uav_id), None)
+                    if neighbor_uav:
+                        dist = math.hypot(requesting_uav.x - neighbor_uav.x, requesting_uav.y - neighbor_uav.y)
+                        if dist > MESH_RANGE:
+                            continue
+                
                 # Update neighbor's cache tracking
                 cache.access_service(service_name)
                 return "NeighborHit", DELAY_NEIGHBOR_HIT

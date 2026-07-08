@@ -17,6 +17,7 @@ class ServiceInstance:
     cpu_usage_mips: float = 0.0
     memory_usage_mb: float = 0.0
     active_users: int = 0
+    is_stateful: bool = True
 
 
 class ServiceRegistry:

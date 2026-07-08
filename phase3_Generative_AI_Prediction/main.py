@@ -48,16 +48,23 @@ def run_phase3():
     print("=" * 60)
 
     # Tunable knobs (env overrides so hyper-parameter sweeps don't edit code).
-    config.SIMULATION_TIME = int(os.environ.get("PHASE3_SIM_TIME", "15000"))
+    config.SIMULATION_TIME = int(os.environ.get("PHASE3_SIM_TIME", "1000"))
     num_users = int(os.environ.get("PHASE3_NUM_USERS", "500"))
     learning_rate = float(os.environ.get("PHASE3_LR", "5e-4"))
-    force_rebuild = True # Force rebuild to reflect new preprocessing
+    force_rebuild = False # Force rebuild to reflect new preprocessing
 
-    # Targets (throughput is handled via naive persistence baseline)
-    all_targets = [
+    # Base columns to engineer from
+    base_columns = [
         "queue_length_uav0",
         "avg_delay",
         "task_demand"
+    ]
+    
+    # Targets (throughput is handled via naive persistence baseline)
+    all_targets = [
+        "queue_length_uav0_ema_10",
+        "avg_delay_ema_10",
+        "task_demand_ema_10"
     ]
 
     # 1-2. Build the engineered dataset — cached, because the twin simulation is
@@ -78,7 +85,7 @@ def run_phase3():
         df = build_dataset(repo.get_all_states())
         print(f"  Dataset built: {df.shape[0]} rows, {df.shape[1]} features.")
 
-        engineer = FeatureEngineer(base_columns=all_targets)
+        engineer = FeatureEngineer(base_columns=base_columns)
         df = engineer.transform(df)
         print(f"  Feature engineering applied. New shape: {df.shape}")
 
@@ -103,8 +110,9 @@ def run_phase3():
         preprocessor = DataPreprocessor(
             window_size=window_size,
             pred_len=pred_len,
+            scaler_type="RobustScaler",
             target_columns=[target],
-            predict_residual=True,
+            predict_residual=False,
         )
         scaled_x, scaled_y = preprocessor.fit_transform(df, results_dir=exp_dir, train_ratio=0.7)
         
@@ -120,7 +128,7 @@ def run_phase3():
             heads=4,
             layers=2,
             d_ff=128,
-            dropout=0.2,
+            dropout=0.4,
         )
         model = TimeMixerModel(
             num_features=num_features,

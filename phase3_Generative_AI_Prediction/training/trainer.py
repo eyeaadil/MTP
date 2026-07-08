@@ -26,7 +26,7 @@ class ModelTrainer:
         self.learning_rate = learning_rate
         self.epochs = epochs
         self.optimizer = AdamW(model.parameters(), lr=learning_rate)
-        # Huber Loss (Smooth L1 Loss) is robust to outliers
+        # SmoothL1Loss (Huber) to prevent gradient explosions from extreme traffic spikes
         self.criterion = nn.SmoothL1Loss(reduction='none' if feature_weights else 'mean')
         self.feature_weights = torch.tensor(feature_weights, dtype=torch.float32) if feature_weights else None
         
@@ -119,8 +119,11 @@ class ModelTrainer:
                 
                 if self.scaler:
                     with autocast():
-                        output = self.model(batch_X)
-                        loss_unreduced = self.criterion(output, batch_Y)
+                        mean, variance = self.model(batch_X)
+                        if isinstance(self.criterion, nn.GaussianNLLLoss):
+                            loss_unreduced = self.criterion(mean, batch_Y, variance)
+                        else:
+                            loss_unreduced = self.criterion(mean, batch_Y)
                         if self.feature_weights is not None:
                             weights = self.feature_weights.to(loss_unreduced.device)
                             loss_unreduced = loss_unreduced * weights
@@ -132,8 +135,11 @@ class ModelTrainer:
                     self.scaler.step(self.optimizer)
                     self.scaler.update()
                 else:
-                    output = self.model(batch_X)
-                    loss_unreduced = self.criterion(output, batch_Y)
+                    mean, variance = self.model(batch_X)
+                    if isinstance(self.criterion, nn.GaussianNLLLoss):
+                        loss_unreduced = self.criterion(mean, batch_Y, variance)
+                    else:
+                        loss_unreduced = self.criterion(mean, batch_Y)
                     
                     if self.feature_weights is not None:
                         weights = self.feature_weights.to(loss_unreduced.device)
@@ -151,8 +157,11 @@ class ModelTrainer:
             # Validation
             self.model.eval()
             with torch.no_grad():
-                val_output = self.model(X_val)
-                val_loss_unreduced = self.criterion(val_output, Y_val)
+                val_mean, val_variance = self.model(X_val)
+                if isinstance(self.criterion, nn.GaussianNLLLoss):
+                    val_loss_unreduced = self.criterion(val_mean, Y_val, val_variance)
+                else:
+                    val_loss_unreduced = self.criterion(val_mean, Y_val)
                 
                 if self.feature_weights is not None:
                     weights = self.feature_weights.to(val_loss_unreduced.device)

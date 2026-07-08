@@ -30,8 +30,14 @@ class ScenarioBuilder:
         """Cluster samples into K scenarios using GMM and build full objects."""
         
         # 1. Extract multidimensional feature vectors for clustering
-        cluster_features = ["task_demand", "queue_length_uav0", "avg_delay", "avg_cpu_usage"]
-        available_features = [f for f in cluster_features if f in samples[0]]
+        base_features = ["task_demand", "avg_delay", "avg_cpu_usage"]
+        available_features = [f for f in samples[0].keys()]
+        
+        # Dynamically append all UAV queue lengths
+        cluster_features = base_features + [f for f in available_features if f.startswith("queue_length_uav") or f.startswith("slot_cpu_uav")]
+        
+        # Ensure only available features are used
+        cluster_features = [f for f in cluster_features if f in samples[0]]
         
         if not available_features:
             available_features = list(samples[0].keys())
@@ -112,10 +118,24 @@ class ScenarioBuilder:
                 upper_bound[key] = np.percentile(vals, 97.5, axis=0).tolist() # 95% Prediction Interval Upper
                 
             service_pop = {}
+            cpu_usage_dict = {}
+            queue_length_dict = {}
+            
             for key, val in avg_metrics.items():
                 if key.startswith("service_") and key.endswith("_requests"):
                     svc_name = key.replace("service_", "").replace("_requests", "")
                     service_pop[svc_name] = val
+                elif key.startswith("slot_cpu_uav"):
+                    uav_id = key.replace("slot_cpu_", "")
+                    cpu_usage_dict[uav_id] = val
+                elif key.startswith("queue_length_uav"):
+                    uav_id = key.replace("queue_length_", "")
+                    queue_length_dict[uav_id] = val
+                    
+            if not cpu_usage_dict and "avg_cpu_usage" in avg_metrics:
+                cpu_usage_dict["avg"] = avg_metrics["avg_cpu_usage"]
+            if not queue_length_dict and "avg_queue_length" in avg_metrics:
+                queue_length_dict["avg"] = avg_metrics["avg_queue_length"]
                     
             # AI Inference for Congestion
             congestion = self._infer_congestion(avg_metrics)
@@ -133,9 +153,9 @@ class ScenarioBuilder:
                 probability=0.0,
                 task_demand=avg_metrics.get("task_demand", [0.0]),
                 service_popularity=service_pop,
-                cpu_usage=avg_metrics.get("avg_cpu_usage", [0.0]),
+                cpu_usage=cpu_usage_dict,
                 bandwidth_usage=avg_metrics.get("avg_bandwidth_usage", [0.0]),
-                queue_length=avg_metrics.get("queue_length_uav0", avg_metrics.get("avg_queue_length", [0.0])),
+                queue_length=queue_length_dict,
                 avg_delay=avg_metrics.get("avg_delay", [0.0]),
                 uav_load=avg_metrics.get("network_load", [0.0]),
                 lower_bound=lower_bound,

@@ -62,6 +62,15 @@ class TwinUser:
             speed=getattr(user, 'speed', 0.0)
         )
 
+    def update_from_real_user(self, user, active_tasks: int = 0) -> None:
+        """Update TwinUser attributes in-place from a real User to save reallocation overhead."""
+        self.x = user.x
+        self.y = user.y
+        self.associated_uav = user.associated_uav
+        self.request_rate = user.task_arrival_rate
+        self.active_tasks = active_tasks
+        self.speed = getattr(user, 'speed', 0.0)
+
     def __repr__(self) -> str:
         return (
             f"TwinUser(id={self.user_id}, pos=({self.x:.0f},{self.y:.0f}), "

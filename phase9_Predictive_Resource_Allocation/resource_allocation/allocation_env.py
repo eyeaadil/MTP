@@ -1,35 +1,32 @@
 import numpy as np
-from typing import Tuple, Dict
+from typing import Tuple, Dict, Any, List
 
 class AllocationEnv:
     """
     Simulates continuous CPU resource allocation for K tasks.
     STD3 Agent provides a continuous action vector (Softmax output).
     """
-    def __init__(self, k_max: int = 8):
-        self.k_max = k_max # Max tasks selected by MDDQN
+    def __init__(self, uav_reference: Any = None, scenarios: List[Any] = None, k_max: int = 10):
+        self.uav = uav_reference
+        self.scenarios = scenarios or []
+        self.k_max = k_max # Max tasks selected by STD3
         
         # State Dimension:
-        # Tasks: K * 3 (rem_workload, rem_deadline, queue_pos) = 24
-        # UAV: 4 (cpu_cap, cpu_usage, queue, energy) = 4
-        # Future: 4 (demand, cpu_usage, queue, load) = 4
-        # Scenarios: 3 (load, queue, congestion) = 3
-        # Total = 35
-        self.state_dim = (self.k_max * 3) + 4 + 4 + 3
+        # Tasks: K * 3 (rem_workload, rem_deadline, queue_pos)
+        # UAV: 4 (cpu_cap, cpu_usage, queue, energy)
+        # Future/Scenarios: 7
+        self.future_dim = 7
+        self.state_dim = (self.k_max * 3) + 4 + self.future_dim
         self.action_dim = self.k_max
         
-        # CPU Capacity in GHz (Base Paper used 20 GHz)
-        self.cpu_capacity = 20.0 
+        # CPU Capacity in GHz
+        self.cpu_capacity = getattr(self.uav, 'cpu_capacity', 20.0) if self.uav else 20.0
         
         self.reset()
         
     def reset(self) -> np.ndarray:
         self.current_time_slot = 0
         self.max_time_slots = 50
-        
-        # Internal Task States
-        # For each task: [is_active(0/1), rem_workload, rem_deadline, queue_pos, initial_workload]
-        self.task_states = np.zeros((self.k_max, 5))
         
         # System tracking
         self.uav_cpu_usage = 0.0
@@ -42,54 +39,53 @@ class AllocationEnv:
         self.total_delay = 0.0
         self.throughput_ghz = 0.0
         
-        self._generate_tasks()
         return self._get_state()
         
-    def _generate_tasks(self):
-        """Randomly generates active tasks to simulate output from MDDQN."""
-        rate = 0.8 if self.current_time_slot > 20 else 0.4 # Simulate a hotspot forming
+    def _get_state(self, use_future: bool = True) -> np.ndarray:
+        state_dict = {
+            "tasks": self._extract_task_features(),
+            "uav": self._extract_uav_features(),
+        }
         
-        for i in range(self.k_max):
-            if self.task_states[i, 0] == 0:
-                if np.random.rand() < rate:
-                    self.task_states[i, 0] = 1.0
-                    self.task_states[i, 1] = np.random.uniform(5.0, 15.0) # rem_workload (GHz equivalent)
-                    self.task_states[i, 2] = np.random.uniform(2.0, 6.0) # rem_deadline
-                    self.task_states[i, 3] = i # queue_pos
-                    self.task_states[i, 4] = self.task_states[i, 1] # initial workload
-                    
-    def _get_state(self) -> np.ndarray:
-        state = np.zeros(self.state_dim)
+        if use_future:
+            state_dict["future"] = self._extract_future_features()
+        else:
+            state_dict["future"] = np.zeros(self.future_dim)
+            
+        return np.concatenate([v.flatten() for v in state_dict.values()])
         
-        # 1. Task Features (24 dims)
-        for i in range(self.k_max):
-            if self.task_states[i, 0] == 1:
-                state[i*3] = self.task_states[i, 1]     # rem_workload
-                state[i*3 + 1] = self.task_states[i, 2] # rem_deadline
-                state[i*3 + 2] = self.task_states[i, 3] # queue_pos
-                
-        # 2. UAV Features (4 dims)
-        idx = self.k_max * 3
-        state[idx] = self.cpu_capacity
-        state[idx+1] = self.uav_cpu_usage
-        state[idx+2] = self.uav_queue
-        state[idx+3] = self.uav_energy
+    def _extract_task_features(self) -> np.ndarray:
+        features = np.zeros((self.k_max, 3))
+        if self.uav and hasattr(self.uav, 'task_queue'):
+            for i, task in enumerate(self.uav.task_queue[:self.k_max]):
+                features[i, 0] = task.cpu_cycles
+                rem_deadline = task.max_delay - (self.current_time_slot - task.generation_time)
+                features[i, 1] = max(0, rem_deadline)
+                features[i, 2] = i
+        return features
         
-        # 3. Future Predicts (4 dims)
-        idx += 4
-        spike = 1.0 if self.current_time_slot > 15 else 0.2
-        state[idx] = 10.0 * spike # future demand
-        state[idx+1] = 0.9 * spike # future cpu usage
-        state[idx+2] = 15.0 * spike # future queue
-        state[idx+3] = 0.85 * spike # future load
-        
-        # 4. Scenario Features (3 dims)
-        idx += 4
-        state[idx] = 0.8 * spike # expected load
-        state[idx+1] = 12.0 * spike # expected queue
-        state[idx+2] = 0.9 * spike # expected congestion
-        
-        return state
+    def _extract_uav_features(self) -> np.ndarray:
+        features = np.zeros(4)
+        if self.uav:
+            features[0] = self.cpu_capacity
+            features[1] = self.uav_cpu_usage
+            features[2] = len(getattr(self.uav, 'task_queue', []))
+            features[3] = self.uav_energy
+        return features
+
+    def _extract_future_features(self) -> np.ndarray:
+        features = np.zeros(self.future_dim)
+        if self.scenarios:
+            best_scen = max(self.scenarios, key=lambda s: s.probability)
+            spike = best_scen.probability
+            features[0] = 10.0 * spike
+            features[1] = 0.9 * spike
+            features[2] = 15.0 * spike
+            features[3] = 0.85 * spike
+            for i, scen in enumerate(self.scenarios[:3]):
+                if 4+i < self.future_dim:
+                    features[4+i] = scen.probability
+        return features
         
     def step(self, action: np.ndarray) -> Tuple[np.ndarray, float, bool, Dict]:
         """
@@ -97,74 +93,72 @@ class AllocationEnv:
         Represents fraction of CPU allocated to each task.
         """
         reward = 0.0
-        
-        active_tasks = np.where(self.task_states[:, 0] == 1)[0]
-        
-        # Time step delta
         dt = 1.0
         self.uav_cpu_usage = 0.0
         
-        for i in range(self.k_max):
-            if self.task_states[i, 0] == 1:
-                # Decrement deadline
-                self.task_states[i, 2] -= dt
+        if not self.uav or not hasattr(self.uav, 'task_queue'):
+            self.current_time_slot += 1
+            return self._get_state(), 0.0, self.current_time_slot >= self.max_time_slots, {}
+            
+        active_tasks = self.uav.task_queue[:self.k_max]
+        num_active_tasks = len(active_tasks)
+        
+        if num_active_tasks == 0:
+            self.current_time_slot += 1
+            return self._get_state(), 0.0, self.current_time_slot >= self.max_time_slots, {
+                "success": self.total_success, "failed": self.total_failed, 
+                "throughput": self.throughput_ghz, "avg_delay": 0.0,
+                "cpu_utilization": 0.0, "queue": 0
+            }
+            
+        # Extract fractions only for active tasks
+        active_fractions = action[:num_active_tasks]
+        
+        # RE-NORMALIZE so active tasks get 100% of CPU
+        sum_fractions = np.sum(active_fractions)
+        if sum_fractions > 0:
+            normalized_action = active_fractions / sum_fractions
+        else:
+            normalized_action = np.ones(num_active_tasks) / num_active_tasks
+            
+        completed_tasks = []
+        dropped_tasks = []
+        
+        for i, task in enumerate(active_tasks):
+            rem_deadline = task.max_delay - (self.current_time_slot - task.generation_time)
+            
+            beta = normalized_action[i]
+            comp_completed = self.cpu_capacity * beta * dt
+            task.cpu_cycles -= comp_completed
+            self.uav_cpu_usage += beta
+            
+            if task.cpu_cycles <= 0:
+                completed_tasks.append(task)
+                self.total_success += 1
+                self.throughput_ghz += getattr(task, 'initial_cpu_cycles', comp_completed)
                 
-                # Allocation fraction
-                beta = action[i]
+                delay = getattr(task, 'initial_cpu_cycles', comp_completed) / max(0.1, (beta * self.cpu_capacity))
+                self.total_delay += delay
                 
-                # Computation completed this slot = CPU_Capacity * beta * dt
-                comp_completed = self.cpu_capacity * beta * dt
-                self.task_states[i, 1] -= comp_completed
-                self.uav_cpu_usage += beta
+            elif rem_deadline <= 0:
+                dropped_tasks.append(task)
+                self.total_failed += 1
                 
-                # Check Completion
-                if self.task_states[i, 1] <= 0:
-                    # R1: Completion Reward
-                    reward += 10.0
-                    
-                    # R2: Urgency Reward (Required vs Allocated)
-                    # More urgent tasks should have received higher beta
-                    # Required CPU per sec = Initial Workload / Initial Deadline
-                    req_cpu = self.task_states[i, 4] / (self.task_states[i, 4] / 2.0) # rough estimate
-                    urgency_bonus = (beta * self.cpu_capacity) / max(0.1, req_cpu)
-                    reward += urgency_bonus
-                    
-                    self.total_success += 1
-                    self.throughput_ghz += self.task_states[i, 4]
-                    
-                    # Calculate delay (Assume linear burn down)
-                    delay = self.task_states[i, 4] / max(1.0, (beta * self.cpu_capacity))
-                    self.total_delay += delay
-                    
-                    self.task_states[i, 0] = 0 # Mark done
+        # Remove completed/dropped from queue
+        for t in completed_tasks + dropped_tasks:
+            if t in self.uav.task_queue:
+                self.uav.task_queue.remove(t)
                 
-                # Check Failure
-                elif self.task_states[i, 2] <= 0:
-                    # R3: Failure Penalty
-                    reward -= 20.0
-                    self.total_failed += 1
-                    self.task_states[i, 0] = 0 # Drop task
-                    
-        # Future-Aware Reward
-        # If there's an expected spike coming, but we didn't process fast enough
-        # We penalize if active tasks are left
-        if self.current_time_slot > 15 and self.current_time_slot <= 20:
-            remaining_active = np.sum(self.task_states[:, 0])
-            if remaining_active == 0:
-                reward += 5.0 # Reduced future overload
-            else:
-                reward -= 5.0 # Created future bottleneck
-                
-        # Update system stats
-        self.uav_queue = np.sum(self.task_states[:, 0])
-        # Energy = P * t, P roughly prop to cpu_usage^3
-        self.uav_energy += (self.uav_cpu_usage ** 3) * 1.0 
+        # Physics-based reward
+        success_reward = 10.0 * len(completed_tasks)
+        failure_penalty = -20.0 * len(dropped_tasks)
+        reward = success_reward + failure_penalty
+        
+        self.uav_queue = len(self.uav.task_queue)
+        self.uav_energy += (self.uav_cpu_usage ** 3) * 1.0
         
         self.current_time_slot += 1
-        self._generate_tasks()
-        
         done = self.current_time_slot >= self.max_time_slots
-        next_state = self._get_state()
         
         info = {
             "success": self.total_success,
@@ -175,4 +169,4 @@ class AllocationEnv:
             "queue": self.uav_queue
         }
         
-        return next_state, reward, done, info
+        return self._get_state(), reward, done, info

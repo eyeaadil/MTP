@@ -9,7 +9,7 @@ class KMeansClusterer:
     """
     
     @staticmethod
-    def find_clusters(user_positions: List[Tuple[float, float]], num_clusters: int) -> List[Tuple[float, float]]:
+    def find_clusters(user_positions: List[Tuple[float, float]], num_clusters: int, max_x: float, max_y: float) -> List[Tuple[float, float]]:
         """
         Clusters user positions and returns the centroids.
         Args:
@@ -25,7 +25,7 @@ class KMeansClusterer:
             # If fewer users than UAVs, just place UAVs at user locations, pad rest randomly
             centroids = user_positions.copy()
             while len(centroids) < num_clusters:
-                centroids.append((np.random.uniform(0, 5000), np.random.uniform(0, 5000)))
+                centroids.append((np.random.uniform(0, max_x), np.random.uniform(0, max_y)))
             return centroids
             
         X = np.array(user_positions)

@@ -19,6 +19,8 @@ class ExperimentRunner:
                 cfg["num_users"] = num_users
                 
                 orch = UnifiedOrchestrator(cfg)
+                orch.run_warmup(slots=100)
+                orch.metrics.reset()
                 summary = orch.run(max_slots=100) # Fast forward 100 slots
                 summary["Method"] = name
                 summary["NumUsers"] = num_users
@@ -40,6 +42,8 @@ class ExperimentRunner:
                 cfg["num_uavs"] = num_uavs
                 
                 orch = UnifiedOrchestrator(cfg)
+                orch.run_warmup(slots=100)
+                orch.metrics.reset()
                 summary = orch.run(max_slots=100)
                 summary["Method"] = name
                 summary["NumUAVs"] = num_uavs
@@ -61,6 +65,8 @@ class ExperimentRunner:
                 cfg["cache_size"] = size
                 
                 orch = UnifiedOrchestrator(cfg)
+                orch.run_warmup(slots=100)
+                orch.metrics.reset()
                 summary = orch.run(max_slots=100)
                 summary["Method"] = name
                 summary["CacheSize"] = size
@@ -76,6 +82,8 @@ class ExperimentRunner:
         
         for name, config in cases.items():
             orch = UnifiedOrchestrator(config)
+            orch.run_warmup(slots=100)
+            orch.metrics.reset()
             summary = orch.run(max_slots=500) # Run longer for stable ablation stats
             summary["Method"] = name
             results.append(summary)

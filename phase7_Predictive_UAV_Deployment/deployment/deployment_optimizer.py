@@ -8,7 +8,7 @@ class DeploymentOptimizer:
     Acts as the bridge between Digital Twin Scenarios and the HKPSO algorithm.
     Extracts the future expected user distributions and robustly plans the UAV deployments.
     """
-    def __init__(self, num_uavs: int, bounds: Tuple[float, float],
+    def __init__(self, num_uavs: int, bounds: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]],
                  weight_distance: float = 0.0025):
         self.hkpso = HKPSO(num_uavs, bounds, weight_distance=weight_distance)
         
@@ -21,22 +21,23 @@ class DeploymentOptimizer:
             return []
             
         future_positions = []
-        best_scen = max(scenarios, key=lambda s: s.probability)
-        hx, hy = best_scen.hotspot_location
         
-        # We only generate users around the highest-probability hotspot 
-        # so the entire swarm commits to it instead of hedging across multiple potential hotspots.
-        for _ in range(total_future_users):
-            x = max(0, min(self.hkpso.bounds[1], random.gauss(hx, 250)))
-            y = max(0, min(self.hkpso.bounds[1], random.gauss(hy, 250)))
-            future_positions.append((x, y))
+        for scen in scenarios:
+            # Calculate how many users belong to this specific scenario's probability
+            scen_users = int(total_future_users * scen.probability)
+            hx, hy = scen.hotspot_location
+            
+            for _ in range(scen_users):
+                x = max(self.hkpso.bounds[0][0], min(self.hkpso.bounds[0][1], random.gauss(hx, 250)))
+                y = max(self.hkpso.bounds[1][0], min(self.hkpso.bounds[1][1], random.gauss(hy, 250)))
+                future_positions.append((x, y))
                 
         return future_positions
         
-    def generate_deployment_plan(self, scenarios: List[Scenario], current_uav_positions: Dict[int, Tuple[float, float]]) -> Dict[int, Tuple[float, float]]:
+    def generate_deployment_plan(self, scenarios: List[Scenario], current_uav_positions: Dict[int, Tuple[float, float, float]], uav_objects: List = None) -> Dict[int, Tuple[float, float, float]]:
         """
         Runs the Predictive HKPSO using future scenarios.
-        Returns: {uav_id: (new_x, new_y)}
+        Returns: {uav_id: (new_x, new_y, new_z)}
         """
         if not scenarios or not current_uav_positions:
             return current_uav_positions
@@ -47,8 +48,22 @@ class DeploymentOptimizer:
         # Predict future user positions
         future_users = self.extract_expected_user_positions(scenarios)
         
+        uav_loads = [0.0] * len(uav_ids)
+        if uav_objects:
+            uav_dict = {u.uav_id: u for u in uav_objects}
+            for i, uid in enumerate(uav_ids):
+                if uid in uav_dict:
+                    u = uav_dict[uid]
+                    # Proxy for load: task queue + heavy weight for active cached services
+                    base_load = float(len(getattr(u, 'task_queue', [])))
+                    if hasattr(u, 'cached_services'):
+                        # Phase 1/5 might use dictionary or list for caches
+                        if isinstance(u.cached_services, dict):
+                            base_load += len(u.cached_services) * 5.0
+                    uav_loads[i] = base_load
+        
         # Optimize using HKPSO
-        best_coords = self.hkpso.optimize(future_users, current_coords)
+        best_coords = self.hkpso.optimize(future_users, current_coords, uav_loads=uav_loads)
         
         # Map back to UAV IDs
         plan = {}

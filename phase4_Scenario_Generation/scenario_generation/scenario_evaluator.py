@@ -16,12 +16,13 @@ class ScenarioEvaluator:
     def evaluate(self, scenarios: List[Scenario], predicted_state: dict) -> List[Dict]:
         """Returns evaluation dict per scenario."""
         evaluations = []
+        current_users = predicted_state.get('total_users', 500)
         
         # Max normalization bounds for scoring (heuristic maximums for MEC)
-        MAX_QUEUE = 100.0
+        MAX_QUEUE = max(100.0, current_users * 0.1)  # Scales with network size
         MAX_DELAY = 1.0  # seconds
         MAX_CPU = 1.0
-        MAX_DEMAND = 100.0
+        MAX_DEMAND = max(100.0, current_users * 0.25)
         
         # Weights
         W_QUEUE = 0.35
@@ -36,9 +37,9 @@ class ScenarioEvaluator:
             }
             
             # Use the max value over the 12-step horizon to evaluate risk
-            q_max = max(sc.queue_length) if sc.queue_length else 0.0
+            q_max = max((max(v) if isinstance(v, list) and v else 0.0 for v in sc.queue_length.values()), default=0.0) if isinstance(sc.queue_length, dict) and sc.queue_length else max(sc.queue_length) if isinstance(sc.queue_length, list) and sc.queue_length else 0.0
             d_max = max(sc.avg_delay) if sc.avg_delay else 0.0
-            c_max = max(sc.cpu_usage) if sc.cpu_usage else 0.0
+            c_max = max((max(v) if isinstance(v, list) and v else 0.0 for v in sc.cpu_usage.values()), default=0.0) if isinstance(sc.cpu_usage, dict) and sc.cpu_usage else max(sc.cpu_usage) if isinstance(sc.cpu_usage, list) and sc.cpu_usage else 0.0
             dem_max = max(sc.task_demand) if sc.task_demand else 0.0
             
             norm_q = min(1.0, q_max / MAX_QUEUE)

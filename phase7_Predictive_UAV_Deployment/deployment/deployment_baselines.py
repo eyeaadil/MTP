@@ -77,8 +77,8 @@ class DeploymentSimulationWrapper:
         for uav in self.env.uavs:
             uav.coverage_radius = self.COVERAGE_RADIUS
 
-        self.initial_uav_coords = {u.uav_id: (u.x, u.y) for u in self.env.uavs}
-        self.uav_targets: Dict[int, Tuple[float, float]] = {}
+        self.initial_uav_coords = {u.uav_id: (u.x, u.y, getattr(u, 'z', 100.0)) for u in self.env.uavs}
+        self.uav_targets: Dict[int, Tuple[float, float, float]] = {}
         self.flight_energy_per_m = config.POWER_FLIGHT / self.UAV_SPEED  # J/m
 
         # The realized event location = the most probable Phase 4 scenario's
@@ -161,12 +161,15 @@ class DeploymentSimulationWrapper:
             if not target:
                 continue
             dx, dy = target[0] - uav.x, target[1] - uav.y
-            dist = math.hypot(dx, dy)
+            dz = target[2] - getattr(uav, 'z', 100.0) if len(target) > 2 else 0.0
+            dist = math.sqrt(dx**2 + dy**2 + dz**2)
             if dist < 1e-6:
                 continue
             step = min(step_budget, dist)
             uav.x += dx / dist * step
             uav.y += dy / dist * step
+            if hasattr(uav, 'z'):
+                uav.z += dz / dist * step
             self.metrics.record_flight(step, self.flight_energy_per_m)
 
     def _associate_users(self) -> int:
@@ -218,7 +221,7 @@ class DeploymentSimulationWrapper:
 
     ADOPT_MARGIN = 5.0  # fitness points a new plan must gain over staying put
 
-    def _match_targets(self, targets: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
+    def _match_targets(self, targets: List[Tuple[float, float, float]]) -> List[Tuple[float, float, float]]:
         """
         Minimum-cost assignment of target positions to UAVs (Hungarian
         algorithm). PSO solutions carry no UAV identity, so without
@@ -227,9 +230,9 @@ class DeploymentSimulationWrapper:
         Returns targets reordered so targets[i] belongs to uav i.
         """
         from scipy.optimize import linear_sum_assignment
-        current = [(u.x, u.y) for u in self.env.uavs]
-        cost = np.array([[math.hypot(cx - tx, cy - ty) for tx, ty in targets]
-                         for cx, cy in current])
+        current = [(u.x, u.y, getattr(u, 'z', 100.0)) for u in self.env.uavs]
+        cost = np.array([[math.sqrt((cx - tx)**2 + (cy - ty)**2 + (cz - tz)**2) for tx, ty, tz in targets]
+                         for cx, cy, cz in current])
         rows, cols = linear_sum_assignment(cost)
         matched = list(targets)
         for r, c in zip(rows, cols):
@@ -243,8 +246,9 @@ class DeploymentSimulationWrapper:
         Prevents the fleet from wandering between near-equivalent optima
         and burning flight energy for no coverage gain.
         """
-        current = [(u.x, u.y) for u in self.env.uavs]
-        hkpso = HKPSO(len(self.env.uavs), (0.0, config.AREA_X))
+        current = [(u.x, u.y, getattr(u, 'z', 100.0)) for u in self.env.uavs]
+        bounds_3d = ((0.0, config.AREA_X), (0.0, config.AREA_Y), (50.0, 150.0))
+        hkpso = HKPSO(len(self.env.uavs), bounds_3d)
         best = self._match_targets(hkpso.optimize(user_positions, current))
 
         stay_fitness = hkpso._fitness_function(current, user_positions, current)
@@ -260,12 +264,12 @@ class DeploymentSimulationWrapper:
             if t == self.PLAN_SLOT:
                 # Pre-event flight is amortized over the whole event, so the
                 # proactive plan prices movement lower than live corrections.
-                optimizer = DeploymentOptimizer(len(self.env.uavs),
-                                                (0.0, config.AREA_X),
-                                                weight_distance=0.0005)
+                bounds_3d = ((0.0, config.AREA_X), (0.0, config.AREA_Y), (50.0, 150.0))
+                optimizer = DeploymentOptimizer(len(self.env.uavs), bounds_3d, weight_distance=0.0005)
                 forecast_users = self._sample_forecast_positions()
-                best = self._match_targets(optimizer.hkpso.optimize(
-                    forecast_users, [(u.x, u.y) for u in self.env.uavs]))
+                plan_dict = optimizer.generate_deployment_plan(
+                    self.scenarios, {u.uav_id: (u.x, u.y, getattr(u, 'z', 100.0)) for u in self.env.uavs}, self.env.uavs)
+                best = self._match_targets(list(plan_dict.values()))
                 self.uav_targets = {u.uav_id: best[i]
                                     for i, u in enumerate(self.env.uavs)}
             # The Digital Twin keeps observing: refine on the live state at
@@ -279,7 +283,8 @@ class DeploymentSimulationWrapper:
         elif self.method == "Random" and t == self.PLAN_SLOT:
             self.uav_targets = {
                 u.uav_id: (self.env.rng.uniform(0, config.AREA_X),
-                           self.env.rng.uniform(0, config.AREA_Y))
+                           self.env.rng.uniform(0, config.AREA_Y),
+                           self.env.rng.uniform(50.0, 150.0))
                 for u in self.env.uavs}
 
         elif self.method == "Reactive" and t >= self.EVENT_START \
@@ -362,6 +367,6 @@ class DeploymentSimulationWrapper:
             "DistanceFlown": self.metrics.total_distance_flown,
             "UncoveredTasks": self.metrics.uncovered_tasks,
             "CoverageHistory": list(self.metrics.coverage_history),
-            "FinalCoords": {u.uav_id: (u.x, u.y) for u in self.env.uavs},
+            "FinalCoords": {u.uav_id: (u.x, u.y, getattr(u, 'z', 100.0)) for u in self.env.uavs},
             "FinalUserCoords": [(u.x, u.y) for u in self.env.users],
         }

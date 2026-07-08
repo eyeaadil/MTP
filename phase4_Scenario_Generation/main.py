@@ -47,6 +47,7 @@ from model_archs.predictor import Predictor
 
 # Phase 4
 from scenario_generation.vae_generator import VAEScenarioEngine
+from scenario_generation.scenario_generator import ScenarioGenerator
 from scenario_generation.scenario_builder import ScenarioBuilder
 from scenario_generation.scenario_repository import ScenarioRepository
 from scenario_generation.scenario_evaluator import ScenarioEvaluator
@@ -154,35 +155,7 @@ def run_phase4():
                             latent_dim=16, beta=0.5, seed=config.RANDOM_SEED)
     vae_history = vae.fit(df, epochs=60, batch_size=128)
 
-    # 5. Generate correlated future trajectories conditioned on the
-    #    current network state.
     current_state = {f: float(df.iloc[-1][f]) for f in VAE_FEATURES}
-    trajectories = vae.generate(current_state, num_samples=NUM_VAE_SAMPLES)
-
-    # Re-center the ensemble on the TimeMixer point forecast for the targets
-    # Phase 3 predicts: the forecaster provides the trajectory, the VAE
-    # provides physically realistic correlated variability around it.
-    for i, feat in enumerate(VAE_FEATURES):
-        if feat in predicted_state and isinstance(predicted_state[feat], list):
-            baseline = np.array(predicted_state[feat])
-            ensemble_mean = trajectories[:, :, i].mean(axis=0)
-            trajectories[:, :, i] += (baseline - ensemble_mean)[None, :]
-            if "cpu" in feat or "bandwidth" in feat:
-                trajectories[:, :, i] = np.clip(trajectories[:, :, i], 0.0, 1.0)
-            else:
-                trajectories[:, :, i] = np.maximum(trajectories[:, :, i], 0.0)
-
-    samples = vae.to_sample_dicts(trajectories)
-    # Fill VAE-only features into the predicted state (for export/reference).
-    for i, feat in enumerate(VAE_FEATURES):
-        if feat not in predicted_state:
-            predicted_state[feat] = trajectories[:, :, i].mean(axis=0).tolist()
-    predicted_state["network_load"] = predicted_state["avg_bandwidth_usage"]
-    for s in samples:
-        s["network_load"] = list(s["avg_bandwidth_usage"])
-
-    print(f"  Generated {len(samples)} VAE trajectories "
-          f"({PRED_LEN} steps x {len(VAE_FEATURES)} features).")
 
     # 6. AI congestion classifier (ground truth from historical queue quantiles).
     print("\n  [Phase 4] Training AI Congestion Classifier...")
@@ -193,12 +166,13 @@ def run_phase4():
     clf = RandomForestClassifier(n_estimators=50, random_state=42)
     clf.fit(df[X_clf_features], y_clf)
 
-    # 7. Cluster samples into K representative scenarios (GMM + BIC).
-    print("\n  [Phase 4] Clustering VAE samples into scenarios (GMM)...")
+    # 7. Generate and Cluster VAE samples into scenarios using the Generator wrapper
+    print("\n  [Phase 4] Generating and Clustering VAE scenarios (GMM)...")
     builder = ScenarioBuilder(area_x=config.AREA_X, area_y=config.AREA_Y,
                               num_scenarios_range=(3, 6),
                               classifier=clf, clf_features=X_clf_features)
-    scenarios = builder.build_scenarios(samples, predicted_state, users)
+    generator = ScenarioGenerator(vae_engine=vae, scenario_builder=builder)
+    scenarios, samples = generator.generate_scenarios(current_state, predicted_state, num_samples=NUM_VAE_SAMPLES, users=users)
 
     print(f"\n  Generated {len(scenarios)} Scenarios:")
     for sc in scenarios:

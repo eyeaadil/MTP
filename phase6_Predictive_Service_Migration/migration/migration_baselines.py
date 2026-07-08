@@ -34,7 +34,7 @@ except ImportError:
     pass
 
 from phase2_Digital_Twin.main import TwinSimulationEnvironment  # type: ignore[import]
-from simulator.communication import compute_raw_upload_time      # type: ignore[import]
+from simulator.communication import compute_raw_upload_time, compute_distance_3d      # type: ignore[import]
 from simulator.association import associate_users_to_uavs         # type: ignore[import]
 
 from .migration_manager import ServiceInstance, ServiceRegistry
@@ -58,8 +58,8 @@ MAX_RELAY_MS    = 800.0    # cap (avoids absurd values on large areas)
 
 def _relay_penalty(user, local_uav, remote_uav) -> float:
     """Distance-proportional relay delay (seconds) for mesh forwarding."""
-    d_local  = math.hypot(user.x - local_uav.x, user.y - local_uav.y)
-    d_remote = math.hypot(local_uav.x - remote_uav.x, local_uav.y - remote_uav.y)
+    d_local  = compute_distance_3d(user, local_uav)
+    d_remote = math.sqrt((local_uav.x - remote_uav.x)**2 + (local_uav.y - remote_uav.y)**2 + (local_uav.z - remote_uav.z)**2)
     total_m  = d_local + d_remote  # metres
     penalty_ms = RELAY_BASE_MS + RELAY_PER_KM_MS * (total_m / 1000.0)
     return min(penalty_ms, MAX_RELAY_MS) / 1000.0  # → seconds
@@ -93,6 +93,7 @@ class MigrationSimulationWrapper:
 
         # Active migration tracking: {uav_id: migration_dict or None}
         self.active_migrations = {uav.uav_id: None for uav in self.env.uavs}
+        self.migration_locks = {}
 
         # ── Relay penalty tracker (Predictive only) ──────────────────────
         # Tracks total relay seconds per (service, requesting_uav) pair.
@@ -155,6 +156,10 @@ class MigrationSimulationWrapper:
             return  # already migrating — skip
         size_gb = SERVICE_SIZES.get(service_name, 1.0)
         delay = MigrationCostModel.calculate_transfer_delay(size_gb)
+        
+        lock_slots = math.ceil(delay / config.TIME_SLOT_DURATION)
+        self.migration_locks[service_name] = time_slot + lock_slots
+        
         self.repo.record_migration(time_slot, service_name, from_uav, to_uav, size_gb)
         self.active_migrations[from_uav] = {
             "service": service_name,
@@ -320,7 +325,7 @@ class MigrationSimulationWrapper:
 
                 # Re-associate to nearest UAV after movement
                 distances = [
-                    (u.uav_id, math.hypot(user.x - u.x, user.y - u.y))
+                    (u.uav_id, compute_distance_3d(user, u))
                     for u in self.env.uavs
                 ]
                 user.associated_uav = min(distances, key=lambda x: x[1])[0]
@@ -349,6 +354,11 @@ class MigrationSimulationWrapper:
                     # Store relay penalty for later addition to total delay
                     task.relay_delay = relay
 
+                    if task.service_type in self.migration_locks and t < self.migration_locks[task.service_type]:
+                        task.migration_delay = MigrationCostModel.calculate_transfer_delay(SERVICE_SIZES.get(task.service_type, 1.0))
+                    else:
+                        task.migration_delay = 0.0
+
                     target_uav.add_task(task)
                     user.record_request({
                         "time_slot": t,
@@ -366,11 +376,12 @@ class MigrationSimulationWrapper:
             # 5. Process computation (compute stage)
             for uav in self.env.uavs:
                 processed, dropped_comp = uav.process_tasks(t)
-                # Add relay penalty to the delay of processed tasks
+                # Add relay and migration penalty to the delay of processed tasks
                 for task in processed + dropped_comp:
                     relay = getattr(task, 'relay_delay', 0.0)
-                    if relay > 0:
-                        task.communication_delay += relay
+                    mig_delay = getattr(task, 'migration_delay', 0.0)
+                    if relay > 0 or mig_delay > 0:
+                        task.communication_delay += (relay + mig_delay)
                         task.compute_total_delay()
                 self.env.all_tasks.extend(processed)
                 self.dropped_tasks.extend(dropped_comp)

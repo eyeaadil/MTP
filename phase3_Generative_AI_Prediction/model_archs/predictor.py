@@ -52,7 +52,7 @@ class Predictor:
         self.model.load_state_dict(torch.load(model_path, weights_only=True))
         self.model.eval()
 
-    def predict_next_state(self, recent_history_df: pd.DataFrame) -> Dict:
+    def predict_next_state(self, recent_history_df: pd.DataFrame, uav_cpu_capacity: float = 3.0e9) -> Dict:
         """
         Forecast the next ``pred_len`` steps given recent history.
 
@@ -72,9 +72,10 @@ class Predictor:
         X_tensor = torch.tensor(scaled_data, dtype=torch.float32).unsqueeze(0)
 
         with torch.no_grad():
-            pred_tensor = self.model(X_tensor)  # (1, pred_len, c_out)
+            mean_tensor, var_tensor = self.model(X_tensor)
 
-        pred_scaled = pred_tensor.numpy()
+        pred_scaled = mean_tensor.numpy()
+        var_scaled = var_tensor.numpy()
 
         # Reconstruct absolute (scaled) values from residual predictions.
         anchor = scaled_data[-1, self.preprocessor.output_indices][None, :]  # (1, c_out)
@@ -86,18 +87,25 @@ class Predictor:
         pred_dict = {}
         for idx, col in enumerate(self.output_columns):
             pred_dict[col] = max(0.0, float(avg_pred[idx]))
-
+            
         pred_dict["_full_sequence"] = pred_unscaled
-        pred_dict["congestion_level"] = self._infer_congestion(pred_dict)
+        pred_dict["_variance_sequence"] = var_scaled[0]  # Store raw variance scaled
+        pred_dict["congestion_level"] = self._infer_congestion(pred_dict, uav_cpu_capacity)
         return pred_dict
 
-    def _infer_congestion(self, pred: dict) -> str:
-        """Infer network congestion from predicted queue length / task demand."""
+    def _infer_congestion(self, pred: dict, uav_cpu_capacity: float) -> str:
+        """Infer network congestion dynamically using uav_cpu_capacity."""
         queue = pred.get("queue_length_uav0", 0.0)
         demand = pred.get("task_demand", 0.0)
 
-        if queue > 60 or demand > 45:
+        # Map 3.0e9 CPU capacity to an effective queue buffer limit (e.g., 60 tasks)
+        effective_capacity = (uav_cpu_capacity / 3.0e9) * 60.0
+        
+        queue_ratio = queue / max(1.0, effective_capacity)
+        demand_ratio = demand / max(1.0, effective_capacity * 0.75)
+
+        if queue_ratio > 0.8 or demand_ratio > 0.8:
             return "High"
-        elif queue > 25 or demand > 30:
+        elif queue_ratio > 0.4 or demand_ratio > 0.4:
             return "Medium"
         return "Low"

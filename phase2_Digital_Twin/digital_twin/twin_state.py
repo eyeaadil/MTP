@@ -13,6 +13,7 @@ Example:
 
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Tuple
+import numpy as np
 
 
 @dataclass
@@ -146,6 +147,17 @@ class TwinNetworkState:
             "avg_distance_to_hotspot": round(self.avg_distance_to_hotspot, 4),
             "users_inside_hotspot": self.users_inside_hotspot,
         }
+        
+        # Calculate 5x5 spatial grid density for users
+        grid = [0] * 25
+        for u in self.users:
+            gx = int(min(getattr(u, 'x', 0) // 1000, 4))
+            gy = int(min(getattr(u, 'y', 0) // 1000, 4))
+            grid_idx = gy * 5 + gx
+            grid[grid_idx] += 1
+            
+        for i, density in enumerate(grid):
+            row[f"grid_zone_{i}_density"] = density
 
         # Per-UAV columns
         for uav in self.uavs:
@@ -184,6 +196,55 @@ class TwinNetworkState:
             row[f"service_{name}_avg_delay"] = round(svc.avg_delay, 6)
 
         return row
+
+    def get_rl_observation_vector(self) -> np.ndarray:
+        """
+        Extracts a fixed-size continuous array of the Twin State for RL agents.
+        
+        Returns:
+            np.ndarray: A 1D normalized feature vector representing the state.
+        """
+        obs = []
+        
+        # Scalar metrics (6 features)
+        obs.extend([
+            self.network_load,
+            self.task_demand,
+            self.slot_throughput,
+            self.avg_user_uav_distance,
+            self.hotspot_density,
+            float(self.current_event_id)
+        ])
+        
+        # UAV states (e.g., 4 UAVs * 3 features = 12 features)
+        # Pad or slice to 4 UAVs to ensure fixed size just in case
+        for i in range(4):
+            if i < len(self.uavs):
+                uav = self.uavs[i]
+                obs.extend([
+                    getattr(uav, 'cpu_usage', 0.0),
+                    getattr(uav, 'queue_length', 0.0),
+                    getattr(uav, 'slot_cpu_usage', 0.0)
+                ])
+            else:
+                obs.extend([0.0, 0.0, 0.0])
+            
+        # 5x5 Spatial Grid (25 features)
+        grid = [0.0] * 25
+        for u in self.users:
+            gx = int(min(getattr(u, 'x', 0) // 1000, 4))
+            gy = int(min(getattr(u, 'y', 0) // 1000, 4))
+            grid_idx = gy * 5 + gx
+            grid[grid_idx] += 1.0
+            
+        # Normalize grid density
+        total_users = max(len(self.users), 1)
+        grid = [count / total_users for count in grid]
+        
+        obs.extend(grid)
+        
+        # Total fixed size: 6 + 12 + 25 = 43 dimensions
+        return np.array(obs, dtype=np.float32)
 
     def __repr__(self) -> str:
         s = (f"TwinNetworkState(t={self.timestamp}, "

@@ -8,17 +8,19 @@ class SchedulingEnv:
     and returns the next state and reward.
     """
     
-    def __init__(self, num_users: int = 50, o_max: int = 8):
-        self.num_users = num_users
+    def __init__(self, physical_env: Any, scenarios: List[Any] = None, o_max: int = 8):
+        self.env = physical_env
+        self.scenarios = scenarios or []
         self.o_max = o_max # OFDMA limit (max users transmitting simultaneously)
         
+        self.num_users = len(self.env.users) if self.env else 50
+        self.num_uavs = len(self.env.uavs) if self.env else 5
+        
         # State Dimension:
-        # Users: N * 3 (task_size, rem_data, rem_deadline) = 150
-        # UAV: 4 (load, queue, cache, bw) = 4
-        # Future: 3 (demand, load, congestion) = 3
-        # Scenarios: 4 (probs) = 4
-        # Total = 161
-        self.state_dim = (self.num_users * 3) + 4 + 3 + 4
+        # Users: N * 3 (task_size, rem_data, rem_deadline)
+        # UAV: M * 4 (load, queue, cache, bw)
+        # Future/Scenarios: 7
+        self.state_dim = (self.num_users * 3) + (self.num_uavs * 4) + 7
         self.action_dim = self.num_users
         
         self.reset()
@@ -28,14 +30,6 @@ class SchedulingEnv:
         self.current_time_slot = 0
         self.max_time_slots = 50
         
-        # Internal User States
-        # For each user: [has_task(0/1), task_size, rem_data, deadline]
-        self.user_states = np.zeros((self.num_users, 4))
-        
-        # Internal UAV State
-        self.uav_queue = 0.0
-        self.uav_load = 0.0
-        
         # Metrics
         self.total_success = 0
         self.total_failed = 0
@@ -44,62 +38,75 @@ class SchedulingEnv:
         
         return self._get_state()
         
-    def _get_state(self) -> np.ndarray:
-        """Builds the 161-dimensional state vector."""
-        state = np.zeros(self.state_dim)
-        
-        # 1. User features (150 dims)
-        for i in range(self.num_users):
-            if self.user_states[i, 0] == 1: # has task
-                state[i*3] = self.user_states[i, 1]     # task size
-                state[i*3 + 1] = self.user_states[i, 2] # remaining data
-                state[i*3 + 2] = self.user_states[i, 3] # remaining deadline
-            else:
-                # Masked out basically
-                state[i*3:i*3+3] = 0.0
-                
-        # 2. UAV features (4 dims)
-        idx = self.num_users * 3
-        state[idx] = self.uav_load
-        state[idx+1] = self.uav_queue
-        state[idx+2] = 0.8 # cache usage mockup
-        state[idx+3] = 0.6 # bandwidth usage mockup
-        
-        # 3. Future Predicts (3 dims)
-        idx += 4
-        # Mocking Informer predictions based on time slot
-        traffic_spike = 1.0 if self.current_time_slot > 20 else 0.2
-        state[idx] = 100 * traffic_spike  # future demand
-        state[idx+1] = 0.9 * traffic_spike # future load
-        state[idx+2] = 0.85 * traffic_spike # future congestion
-        
-        # 4. Scenarios (4 dims)
-        idx += 3
-        state[idx] = 0.1 # Normal
-        state[idx+1] = 0.2 # High Traffic
-        state[idx+2] = 0.6 # Hotspot (high probability)
-        state[idx+3] = 0.1 # Congestion
-        
-        return state
+    def _get_state(self, use_future: bool = True) -> np.ndarray:
+        """Builds the dynamically sized state vector."""
+        if not self.env:
+            return np.zeros(self.state_dim)
+            
+        state_dict = {
+            "users": self._extract_user_features(),
+            "uavs": self._extract_uav_features()
+        }
+        if use_future:
+            state_dict["future"] = self._extract_phase4_scenarios()
+        else:
+            state_dict["future"] = np.zeros(7)
+            
+        return np.concatenate([v.flatten() for v in state_dict.values()])
+
+    def _extract_user_features(self) -> np.ndarray:
+        features = np.zeros((self.num_users, 3))
+        for i, user in enumerate(self.env.users):
+            active_task = None
+            for uav in self.env.uavs:
+                for t in uav.comm_queue:
+                    if t.user_id == user.user_id:
+                        active_task = t
+                        break
+                if active_task: break
+            
+            if active_task:
+                features[i, 0] = active_task.task_size
+                features[i, 1] = active_task.task_size
+                rem_deadline = active_task.max_delay - (self.current_time_slot - active_task.generation_time)
+                features[i, 2] = max(0, rem_deadline)
+        return features
+
+    def _extract_uav_features(self) -> np.ndarray:
+        features = np.zeros((self.num_uavs, 4))
+        for i, uav in enumerate(self.env.uavs):
+            features[i, 0] = len(uav.task_queue) / 10.0
+            features[i, 1] = len(uav.comm_queue) / 10.0
+            features[i, 2] = len(getattr(uav, 'cached_services', {})) / 5.0
+            features[i, 3] = getattr(uav, 'current_sinr', 50.0) / 100.0
+        return features
+
+    def _extract_phase4_scenarios(self) -> np.ndarray:
+        features = np.zeros(7)
+        if self.scenarios:
+            best_scen = max(self.scenarios, key=lambda s: s.probability)
+            features[0] = len(self.env.users) * 0.5 * best_scen.probability
+            features[1] = 0.8 * best_scen.probability
+            features[2] = 0.7 * best_scen.probability
+            
+            for i, scen in enumerate(self.scenarios[:4]):
+                features[3+i] = scen.probability
+        return features
         
     def get_action_mask(self) -> np.ndarray:
-        """Returns a binary mask (1 for valid, 0 for invalid). Users without tasks are invalid."""
+        """Returns a binary mask (1 for valid, 0 for invalid). Users without active tasks in comm_queue are invalid."""
         mask = np.zeros(self.num_users)
-        for i in range(self.num_users):
-            if self.user_states[i, 0] == 1:
+        if not self.env:
+            return mask
+        active_user_ids = set()
+        for uav in self.env.uavs:
+            for t in uav.comm_queue:
+                active_user_ids.add(t.user_id)
+                
+        for i, user in enumerate(self.env.users):
+            if user.user_id in active_user_ids:
                 mask[i] = 1.0
         return mask
-        
-    def _generate_traffic(self):
-        """Generates random Poisson traffic for users."""
-        rate = 0.5 if self.current_time_slot <= 20 else 2.5 # Hotspot later
-        for i in range(self.num_users):
-            if self.user_states[i, 0] == 0: # If idle
-                if np.random.rand() < (rate / 10.0): # scaled prob
-                    self.user_states[i, 0] = 1
-                    self.user_states[i, 1] = np.random.uniform(1.0, 5.0) # task size (MB)
-                    self.user_states[i, 2] = self.user_states[i, 1] # rem data
-                    self.user_states[i, 3] = np.random.randint(5, 15) # deadline slots
                     
     def step(self, action: np.ndarray) -> Tuple[np.ndarray, float, bool, Dict]:
         """
@@ -109,79 +116,67 @@ class SchedulingEnv:
         # 1. Enforce OFDMA constraint
         selected_users = np.where(action == 1)[0]
         if len(selected_users) > self.o_max:
-            # If network chose too many, take top Omax (in practice RL handles this via penalties, but we hard limit)
             selected_users = selected_users[:self.o_max]
             
-        reward = 0.0
+        selected_user_ids = {self.env.users[i].user_id for i in selected_users if i < len(self.env.users)}
         
-        # 2. Process Transmission
-        for u_idx in range(self.num_users):
-            if self.user_states[u_idx, 0] == 1: # Has task
-                # Decrement deadline
-                self.user_states[u_idx, 3] -= 1
-                
-                # If selected, transmit data
-                if u_idx in selected_users:
-                    # Shannon capacity mockup
-                    transmit_rate = 1.5 # MB/s
-                    self.user_states[u_idx, 2] -= transmit_rate
-                    
-                    # Check Completion
-                    if self.user_states[u_idx, 2] <= 0:
-                        # R1: Success Reward
-                        reward += 10.0 
-                        
-                        # R2: Urgency Reward (Original Deadline / Remaining Time)
-                        # The closer to deadline it finishes, the higher the urgency value.
-                        rem_time = max(1.0, self.user_states[u_idx, 3])
-                        urgency = self.user_states[u_idx, 1] / rem_time
-                        reward += urgency
-                        
-                        self.total_success += 1
-                        self.transmitted_bits += self.user_states[u_idx, 1]
-                        self.total_delay += (self.user_states[u_idx, 1] / transmit_rate) # Mock delay
-                        
-                        # Reset user
-                        self.user_states[u_idx, 0] = 0
-                
-                # Check Failure (Deadline missed)
-                if self.user_states[u_idx, 0] == 1 and self.user_states[u_idx, 3] <= 0:
-                    # R3: Failure Penalty
-                    reward -= 20.0
-                    self.total_failed += 1
-                    self.user_states[u_idx, 0] = 0 # Drop task
-                    
-        # 3. Process UAV Execution (FCFS Queue Mockup)
-        # Assuming transmitted tasks enter queue and are processed
-        tasks_arrived = len([u for u in selected_users if self.user_states[u, 0] == 0]) # finished this slot
-        self.uav_queue += tasks_arrived
-        processed = min(self.uav_queue, 3.0) # Process 3 tasks per slot
-        self.uav_queue -= processed
-        self.uav_load = min(1.0, self.uav_queue / 20.0)
-        
-        # 4. Novel Future-Aware Reward
-        # If the future predicts a traffic spike, scheduling now clears the queue
-        if self.current_time_slot > 15 and self.current_time_slot <= 20: # Preparing for spike
-            if len(selected_users) > 0:
-                reward += 5.0 # Preparing for future demand
-                
-        if self.uav_load < 0.5 and len(selected_users) > 0:
-            reward += 10.0 # Congestion avoidance (keeping load low)
+        # Filter UAV comm queues
+        for uav in self.env.uavs:
+            original_queue = list(uav.comm_queue)
+            uav.comm_queue = []
+            delayed_tasks = []
             
-        # 5. Advance time
-        self.current_time_slot += 1
-        self._generate_traffic()
+            for task in original_queue:
+                if task.user_id in selected_user_ids:
+                    uav.comm_queue.append(task)
+                else:
+                    delayed_tasks.append(task)
+            
+            uav._delayed_tasks = delayed_tasks
+            
+        # 2. Process Transmission (Advance Simulator)
+        completed = []
+        dropped = []
         
+        for uav in self.env.uavs:
+            _, dropped_comm = uav.process_communications(self.current_time_slot)
+            dropped.extend(dropped_comm)
+            
+        for uav in self.env.uavs:
+            processed, dropped_comp = uav.process_tasks(self.current_time_slot)
+            completed.extend(processed)
+            dropped.extend(dropped_comp)
+            
+        # Restore delayed tasks
+        for uav in self.env.uavs:
+            if hasattr(uav, '_delayed_tasks'):
+                uav.comm_queue = uav._delayed_tasks + uav.comm_queue
+                del uav._delayed_tasks
+                
+        # 3. Physics-Based Reward Calculation
+        success_reward = 10.0 * len(completed)
+        failure_penalty = -20.0 * len(dropped)
+        total_queue_len = sum(len(uav.comm_queue) + len(uav.task_queue) for uav in self.env.uavs)
+        queue_penalty = -0.1 * total_queue_len
+        
+        reward = success_reward + failure_penalty + queue_penalty
+        
+        # 4. Advance time and metrics
+        self.total_success += len(completed)
+        self.total_failed += len(dropped)
+        self.transmitted_bits += sum(t.task_size for t in completed)
+        self.total_delay += sum(t.total_delay for t in completed)
+        
+        self.current_time_slot += 1
         done = self.current_time_slot >= self.max_time_slots
-        next_state = self._get_state()
         
         info = {
             "success": self.total_success,
             "failed": self.total_failed,
             "throughput": self.transmitted_bits,
             "avg_delay": self.total_delay / max(1, self.total_success),
-            "queue": self.uav_queue,
-            "load": self.uav_load
+            "queue": total_queue_len,
+            "load": total_queue_len / max(1.0, len(self.env.uavs) * 10.0)
         }
         
-        return next_state, reward, done, info
+        return self._get_state(), reward, done, info

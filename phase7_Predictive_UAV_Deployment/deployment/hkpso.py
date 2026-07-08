@@ -10,7 +10,7 @@ class HKPSO:
     to find the optimal physical deployment coordinates for UAVs.
     """
     
-    def __init__(self, num_uavs: int, bounds: Tuple[float, float], uav_altitude: float = 100.0,
+    def __init__(self, num_uavs: int, bounds: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]], uav_altitude: float = 100.0,
                  coverage_radius: float = 500.0, weight_distance: float = 0.0025):
         self.num_uavs = num_uavs
         self.bounds = bounds
@@ -40,7 +40,7 @@ class HKPSO:
         """
         return math.sqrt((p1[0] - p2[0])**2 + (p1[1] - p2[1])**2 + self.h**2)
         
-    def _fitness_function(self, uav_positions: List[Tuple[float, float]], user_positions: List[Tuple[float, float]], current_uav_positions: List[Tuple[float, float]] = None) -> float:
+    def _fitness_function(self, uav_positions: List[Tuple[float, float, float]], user_positions: List[Tuple[float, float]], current_uav_positions: List[Tuple[float, float, float]] = None, uav_loads: List[float] = None) -> float:
         """
         Calculates the fitness of a given UAV deployment.
         Fitness = w1 * Coverage - w2 * Movement_Energy - w3 * Load_Imbalance
@@ -55,8 +55,8 @@ class HKPSO:
             min_dist = float('inf')
             nearest_uav = -1
             
-            for idx, (uav_x, uav_y) in enumerate(uav_positions):
-                dist = self._calculate_distance((ux, uy), (uav_x, uav_y))
+            for idx, (uav_x, uav_y, uav_z) in enumerate(uav_positions):
+                dist = math.sqrt((ux - uav_x)**2 + (uy - uav_y)**2 + (0 - uav_z)**2)
                 if dist < min_dist:
                     min_dist = dist
                     nearest_uav = idx
@@ -81,25 +81,28 @@ class HKPSO:
         # Energy/Distance penalty (to avoid unnecessary long flights)
         movement_penalty = 0.0
         if current_uav_positions:
-            total_dist = 0.0
-            # Assuming UAVs are ordered 0..N
             for i in range(len(uav_positions)):
-                dist = math.hypot(uav_positions[i][0] - current_uav_positions[i][0], 
-                                  uav_positions[i][1] - current_uav_positions[i][1])
-                total_dist += dist
-            movement_penalty = total_dist * self.weight_distance
+                dist = math.sqrt((uav_positions[i][0] - current_uav_positions[i][0])**2 + 
+                                 (uav_positions[i][1] - current_uav_positions[i][1])**2 + 
+                                 (uav_positions[i][2] - current_uav_positions[i][2])**2)
+                load_multiplier = uav_loads[i] if uav_loads else 1.0
+                movement_penalty += (dist * load_multiplier * self.weight_distance)
             
         # Collision/Repulsion penalty (forces formation spacing)
         collision_penalty = 0.0
+        MIN_RADIO_SEPARATION = self.R * 1.2 # Keep them at least 1.2 radii apart
         for i in range(len(uav_positions)):
             for j in range(i + 1, len(uav_positions)):
-                d = self._calculate_distance(uav_positions[i], uav_positions[j])
-                if d < 300.0:
-                    collision_penalty += (300.0 - d) * 0.1
+                d = math.sqrt((uav_positions[i][0] - uav_positions[j][0])**2 + 
+                              (uav_positions[i][1] - uav_positions[j][1])**2 + 
+                              (uav_positions[i][2] - uav_positions[j][2])**2)
+                if d < MIN_RADIO_SEPARATION:
+                    # Exponentially increasing penalty the closer they get
+                    collision_penalty += ((MIN_RADIO_SEPARATION - d) ** 2) * 0.5
                     
         return (self.weight_coverage * coverage_ratio * 100.0) - movement_penalty - lbi_penalty - collision_penalty
         
-    def optimize(self, user_positions: List[Tuple[float, float]], current_uav_positions: List[Tuple[float, float]] = None) -> List[Tuple[float, float]]:
+    def optimize(self, user_positions: List[Tuple[float, float]], current_uav_positions: List[Tuple[float, float, float]] = None, uav_loads: List[float] = None) -> List[Tuple[float, float, float]]:
         """
         Runs the full HKPSO algorithm.
         Step 1: K-Means
@@ -111,14 +114,14 @@ class HKPSO:
             return current_uav_positions if current_uav_positions else []
             
         # 1. Hybrid K-Means Initialization
-        kmeans_centroids = KMeansClusterer.find_clusters(user_positions, self.num_uavs)
+        kmeans_centroids = KMeansClusterer.find_clusters(user_positions, self.num_uavs, self.bounds[0][1], self.bounds[1][1])
         
         # 2. Initialize Swarm
         swarm = Swarm(self.num_particles, self.num_uavs, self.bounds, initial_kmeans=kmeans_centroids)
         
         # Define fitness closure
         def fitness_func(positions):
-            return self._fitness_function(positions, user_positions, current_uav_positions)
+            return self._fitness_function(positions, user_positions, current_uav_positions, uav_loads)
             
         # 3. PSO Loop
         for iteration in range(self.max_iterations):

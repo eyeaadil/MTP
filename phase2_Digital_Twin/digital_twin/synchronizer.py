@@ -36,6 +36,8 @@ class DigitalTwinSynchronizer:
         self.repository = repository
         self.sync_latencies: List[float] = []
         self._cumulative_tasks = 0
+        self.twin_users_cache = {}
+        self.twin_uavs_cache = {}
 
     def synchronize(
         self,
@@ -71,16 +73,14 @@ class DigitalTwinSynchronizer:
             user_task_counts[task.user_id] += 1
 
         # ── Step 1: Mirror users ──
-        twin_users = [
-            TwinUser.from_real_user(u, active_tasks=user_task_counts.get(u.user_id, 0))
-            for u in users
-        ]
+        twin_users = []
+        for u in users:
+            twin_users.append(TwinUser.from_real_user(u, active_tasks=user_task_counts.get(u.user_id, 0)))
 
         # ── Step 2: Mirror UAVs ──
-        twin_uavs = [
-            TwinUAV.from_real_uav(uav, elapsed_time=elapsed_time, num_users=len(users))
-            for uav in uavs
-        ]
+        twin_uavs = []
+        for uav in uavs:
+            twin_uavs.append(TwinUAV.from_real_uav(uav, elapsed_time=elapsed_time, num_users=len(users)))
 
         # ── Step 3: Mirror services ──
         service_tasks: Dict[str, List] = defaultdict(list)

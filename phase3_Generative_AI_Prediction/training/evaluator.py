@@ -42,7 +42,8 @@ class ModelEvaluator:
         """
         self.model.eval()
         with torch.no_grad():
-            Y_pred = self.model(X_test)
+            preds = self.model(X_test)
+            Y_pred = preds[0] if isinstance(preds, tuple) else preds
 
         y_pred_np = Y_pred.numpy()   # residual (or absolute) scaled
         y_true_np = Y_test.numpy()   # residual (or absolute) scaled

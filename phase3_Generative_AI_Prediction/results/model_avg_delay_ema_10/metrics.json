@@ -1,0 +1,22 @@
+{
+    "overall_mse": 0.4266114830970764,
+    "overall_mae": 0.546723484992981,
+    "overall_rmse": 0.6531550222551125,
+    "overall_r2": -0.009670138359069824,
+    "overall_smape": 18.5273494720459,
+    "overall_nrmse": 0.2294834852218628,
+    "overall_explained_variance": 0.0037894845008850098,
+    "overall_forecast_bias": -0.07541263103485107,
+    "avg_delay_ema_10_mse": 0.4266114830970764,
+    "avg_delay_ema_10_mae": 0.546723484992981,
+    "avg_delay_ema_10_rmse": 0.6531550222551125,
+    "avg_delay_ema_10_r2": -0.009670138359069824,
+    "avg_delay_ema_10_smape": 18.5273494720459,
+    "avg_delay_ema_10_nrmse": 0.2294834852218628,
+    "avg_delay_ema_10_bias": -0.07541263103485107,
+    "naive_baseline_mae": 0.2980831563472748,
+    "naive_baseline_rmse": 0.3956122743147844,
+    "naive_baseline_smape": 10.471513748168945,
+    "avg_delay_ema_10_naive_rmse": 0.3956122743147844,
+    "avg_delay_ema_10_skill_vs_naive": -0.6509978700393004
+}

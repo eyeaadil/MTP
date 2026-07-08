@@ -182,119 +182,20 @@ class SimulationEnvironment:
         self.task_counter = 0
         self.queue_history = []
         self.cpu_history = []
+        self.current_time_slot = 0
         
         # 3. Simulation loop
         for t in range(config.SIMULATION_TIME):
-            slot_tasks = []
+            state = self.step()
             
-            # Evolve environment
-            self.update_hotspots(t)
+            # Record metrics
+            self.queue_history.append(state["total_queue"])
+            self.cpu_history.append(state["avg_cpu_utilization"])
             
-            # Non-Homogeneous Poisson Process (NHPP) for dynamic arrival rate lambda(t)
-            # lambda(t) = base + daily_trend + mode_specific_events + noise
-            daily_trend = (TASK_ARRIVAL_RATE * 0.5) * math.sin(2 * math.pi * t / 240.0)
-            
-            mode_modifier = 0.0
-            if self.mode == SimulationMode.PEAK:
-                mode_modifier = TASK_ARRIVAL_RATE * 1.5
-            elif self.mode == SimulationMode.DISASTER:
-                mode_modifier = TASK_ARRIVAL_RATE * 4.0
-            elif self.mode == SimulationMode.SPORTS_EVENT and 480 < (t % 1000) < 520:
-                mode_modifier = TASK_ARRIVAL_RATE * 3.0
-                
-            base_lambda = TASK_ARRIVAL_RATE + daily_trend + mode_modifier
-            
-            # Event spikes (Event ID)
-            self.current_event_id = 0
-            if 480 < (t % 1000) < 520:
-                base_lambda += TASK_ARRIVAL_RATE * 1.5
-                self.current_event_id = 1
-                
-            # Random noise for stochastic NHPP realization
-            base_lambda += self.rng.normal(0, TASK_ARRIVAL_RATE * 0.2)
-            base_lambda = max(0.01, base_lambda)
-
-            # Pass 1: Generate tasks and map transmitting users
-            temp_slot_tasks = []
-            transmitting_users = {}
-
-            for user in self.users:
-                # User mobility biased by multiple hotspots
-                user.move(AREA_X, AREA_Y, self.hotspots)
-                user._update_traffic_state()
-                user.task_arrival_rate = max(0.01, base_lambda * self.rng.uniform(0.8, 1.2))
-                
-                n_tasks = self.rng.poisson(user.dynamic_task_arrival_rate)
-                
-                # Re-associate user to nearest UAV due to movement
-                # Simple nearest calculation
-                distances = [(u.uav_id, math.sqrt((user.x - u.x)**2 + (user.y - u.y)**2)) for u in self.uavs]
-                nearest = min(distances, key=lambda x: x[1])[0]
-                user.associated_uav = nearest
-                
-                if n_tasks > 0:
-                    transmitting_users[user.user_id] = user
-                    uav = self.uavs[user.associated_uav]
-
-                    for _ in range(n_tasks):
-                        task = self.generate_task(user, t)
-                        task.assigned_uav = uav.uav_id
-                        temp_slot_tasks.append((user, uav, task))
-
-            # Pass 2: Calculate CCI and enqueue tasks
-            for user, uav, task in temp_slot_tasks:
-                interference = 0.0
-                for other_user_id, other_user in transmitting_users.items():
-                    if other_user.user_id != user.user_id:
-                        dist = compute_distance_3d(other_user, uav)
-                        gain = compute_channel_gain(dist)
-                        # I = P_tx * g
-                        interference += TRANSMIT_POWER * gain
-
-                # Compute communication delay with interference
-                comm_delay = compute_communication_delay(user, uav, task, interference=interference)
-                task.communication_delay = comm_delay
-
-                # Add to UAV queue
-                uav.add_task(task)
-                slot_tasks.append(task)
-
-                # Record in user history
-                user.record_request({
-                    "time_slot": t,
-                    "service": task.service_type,
-                    "task_id": task.task_id,
-                })
-
-            # First process communications for all UAVs to move tasks to task_queue
-            slot_queue_total = 0
-            slot_cpu_total = 0.0
-            
-            for uav in self.uavs:
-                # Update SINR/Interference before communication (simple approximation)
-                uav.current_interference = 0.0 # Phase 7 can expand on precise interference mapping
-                uav.current_sinr = 20.0 # 20 dB default, would drop if interference rises
-                _, dropped_comm = uav.process_communications(t)
-                self.dropped_tasks.extend(dropped_comm)
-            
-            # Process all UAV compute queues
-            for uav in self.uavs:
-                processed, dropped_comp = uav.process_tasks(t)
-                self.all_tasks.extend(processed)
-                self.dropped_tasks.extend(dropped_comp)
-                
-                slot_queue_total += len(uav.task_queue) + len(uav.comm_queue)
-                # Compute slot CPU util fraction for this UAV (max 1.0)
-                slot_cpu_total += min(uav.slot_cpu_time / config.TIME_SLOT_DURATION, 1.0)
-                
-            self.queue_history.append(slot_queue_total)
-            # Average CPU across all UAVs
-            self.cpu_history.append(slot_cpu_total / len(self.uavs) * 100)
-
             # Progress indicator every 10 slots
             if (t + 1) % 10 == 0:
                 print(f"  Time slot {t+1}/{config.SIMULATION_TIME} — "
-                      f"{len(self.all_tasks)} processed, {len(self.dropped_tasks)} dropped, queue={slot_queue_total}")
+                      f"{len(self.all_tasks)} processed, {len(self.dropped_tasks)} dropped, queue={state['total_queue']}")
 
         # Combine all tasks for final metrics (so failures are included in success rate)
         self.all_tasks.extend(self.dropped_tasks)
@@ -303,6 +204,153 @@ class SimulationEnvironment:
         self._print_sample_logs()
 
         return self.all_tasks
+
+    def step(self, action=None) -> dict:
+        """
+        Execute one time slot of the simulation.
+        
+        Args:
+            action: Optional RL action (e.g., scheduling masks, CPU fractions)
+            
+        Returns:
+            dict: Observation state of the environment
+        """
+        t = getattr(self, 'current_time_slot', 0)
+        
+        # --- NEW: RECURRING FLASH CROWD EVENT LOGIC ---
+        # Keep 80% of users swarming UAV 0 for 40 slots out of every 100 slots (e.g. 30-70, 130-170, 230-270)
+        cycle_slot = self.current_time_slot % 100
+        
+        if 30 <= cycle_slot < 70:
+            target_uav = self.uavs[0] # Target UAV 0
+            for user in self.users[:int(len(self.users) * 0.8)]:
+                # Continually force their target to stay near UAV 0
+                user.target_x = target_uav.x + np.random.uniform(-50, 50)
+                user.target_y = target_uav.y + np.random.uniform(-50, 50)
+                user.speed = user.max_speed # Keep running if pushed away
+                user.traffic_state = 'Streaming' # Keep spamming tasks
+                
+        # At slot 70 of the cycle, the event ends. Send them away.
+        elif cycle_slot == 70:
+            for user in self.users:
+                user.target_x = np.random.uniform(0, config.AREA_X)
+                user.target_y = np.random.uniform(0, config.AREA_Y)
+                user.traffic_state = 'Idle' # Stop spamming
+        # ------------------------------------
+        
+        slot_tasks = []
+        
+        # Evolve environment
+        self.update_hotspots(t)
+        
+        # Non-Homogeneous Poisson Process (NHPP) for dynamic arrival rate lambda(t)
+        # lambda(t) = base + daily_trend + mode_specific_events + noise
+        daily_trend = (TASK_ARRIVAL_RATE * 0.5) * math.sin(2 * math.pi * t / 240.0)
+        
+        mode_modifier = 0.0
+        if self.mode == SimulationMode.PEAK:
+            mode_modifier = TASK_ARRIVAL_RATE * 1.5
+        elif self.mode == SimulationMode.DISASTER:
+            mode_modifier = TASK_ARRIVAL_RATE * 4.0
+        elif self.mode == SimulationMode.SPORTS_EVENT and 480 < (t % 1000) < 520:
+            mode_modifier = TASK_ARRIVAL_RATE * 3.0
+            
+        base_lambda = TASK_ARRIVAL_RATE + daily_trend + mode_modifier
+        
+        # Event spikes (Event ID)
+        self.current_event_id = 0
+        if 480 < (t % 1000) < 520:
+            base_lambda += TASK_ARRIVAL_RATE * 1.5
+            self.current_event_id = 1
+            
+        # Random noise for stochastic NHPP realization
+        base_lambda += self.rng.normal(0, TASK_ARRIVAL_RATE * 0.2)
+        base_lambda = max(0.01, base_lambda)
+
+        # Pass 1: Generate tasks and map transmitting users
+        temp_slot_tasks = []
+        transmitting_users = {}
+
+        for user in self.users:
+            # User mobility biased by multiple hotspots
+            user.move(AREA_X, AREA_Y, self.hotspots)
+            user._update_traffic_state()
+            user.task_arrival_rate = max(0.01, base_lambda * self.rng.uniform(0.8, 1.2))
+            
+            n_tasks = self.rng.poisson(user.dynamic_task_arrival_rate)
+            
+            # Re-associate user to nearest UAV due to movement
+            # Simple nearest calculation
+            distances = [(u.uav_id, math.sqrt((user.x - u.x)**2 + (user.y - u.y)**2)) for u in self.uavs]
+            nearest = min(distances, key=lambda x: x[1])[0]
+            user.associated_uav = nearest
+            
+            if n_tasks > 0:
+                transmitting_users[user.user_id] = user
+                uav = self.uavs[user.associated_uav]
+
+                for _ in range(n_tasks):
+                    task = self.generate_task(user, t)
+                    task.assigned_uav = uav.uav_id
+                    temp_slot_tasks.append((user, uav, task))
+
+        # Pass 2: Calculate CCI and enqueue tasks
+        for user, uav, task in temp_slot_tasks:
+            interference = 0.0
+            for other_user_id, other_user in transmitting_users.items():
+                if other_user.user_id != user.user_id:
+                    dist = compute_distance_3d(other_user, uav)
+                    gain = compute_channel_gain(dist)
+                    # I = P_tx * g
+                    interference += TRANSMIT_POWER * gain
+
+            # Compute communication delay with interference
+            comm_delay = compute_communication_delay(user, uav, task, interference=interference)
+            task.communication_delay = comm_delay
+
+            # Add to UAV queue
+            uav.add_task(task)
+            slot_tasks.append(task)
+
+            # Record in user history
+            user.record_request({
+                "time_slot": t,
+                "service": task.service_type,
+                "task_id": task.task_id,
+            })
+
+        # First process communications for all UAVs to move tasks to task_queue
+        slot_queue_total = 0
+        slot_cpu_total = 0.0
+        
+        for uav in self.uavs:
+            # Update SINR/Interference before communication (simple approximation)
+            uav.current_interference = 0.0 # Phase 7 can expand on precise interference mapping
+            uav.current_sinr = 20.0 # 20 dB default, would drop if interference rises
+            _, dropped_comm = uav.process_communications(t)
+            self.dropped_tasks.extend(dropped_comm)
+        
+        # Process all UAV compute queues
+        for uav in self.uavs:
+            processed, dropped_comp = uav.process_tasks(t)
+            self.all_tasks.extend(processed)
+            self.dropped_tasks.extend(dropped_comp)
+            
+            slot_queue_total += len(uav.task_queue) + len(uav.comm_queue)
+            # Compute slot CPU util fraction for this UAV (max 1.0)
+            slot_cpu_total += min(uav.slot_cpu_time / config.TIME_SLOT_DURATION, 1.0)
+            
+        self.current_time_slot = t + 1
+        
+        # Compile and return observation state
+        state = {
+            "time_slot": t,
+            "uav_states": [uav.get_twin_state() for uav in self.uavs],
+            "user_states": [user.get_twin_state() for user in self.users],
+            "total_queue": slot_queue_total,
+            "avg_cpu_utilization": slot_cpu_total / len(self.uavs) * 100 if self.uavs else 0
+        }
+        return state
 
     def _print_sample_logs(self, n: int = 10) -> None:
         """Print sample task logs to console."""
