@@ -49,19 +49,19 @@ def compute_channel_gain(distance: float) -> float:
     return path_loss * shadowing * fading
 
 
-def compute_transmission_rate(channel_gain: float, bandwidth: float) -> float:
+def compute_transmission_rate(channel_gain: float, bandwidth: float, interference: float = 0.0) -> float:
     """
     Compute transmission rate using Shannon capacity formula.
 
     R = B * log2(1 + SNR)
-    where SNR = (P_tx * g) / N_0
+    where SNR = (P_tx * g) / (N_0 + I)
     """
-    snr = (TRANSMIT_POWER * channel_gain) / NOISE_POWER
+    snr = (TRANSMIT_POWER * channel_gain) / (NOISE_POWER + interference)
     rate = bandwidth * np.log2(1 + snr)
     return rate  # bits per second
 
 
-def compute_raw_upload_time(user, uav, task) -> float:
+def compute_raw_upload_time(user, uav, task, interference: float = 0.0) -> float:
     """
     Compute the raw (un-queued) upload time for a single task.
 
@@ -72,13 +72,14 @@ def compute_raw_upload_time(user, uav, task) -> float:
         user: User object (has x, y coordinates).
         uav:  UAV object (has x, y, z coordinates and bandwidth).
         task: Task object (has task_size in bits).
+        interference: Interference from other transmitting users.
 
     Returns:
         Raw upload time in seconds.
     """
     distance = compute_distance_3d(user, uav)
     gain = compute_channel_gain(distance)
-    rate = compute_transmission_rate(gain, uav.bandwidth)
+    rate = compute_transmission_rate(gain, uav.bandwidth, interference=interference)
 
     if rate <= 0:
         return float('inf')
@@ -86,7 +87,7 @@ def compute_raw_upload_time(user, uav, task) -> float:
     return task.task_size / rate
 
 
-def compute_communication_delay(user, uav, task) -> float:
+def compute_communication_delay(user, uav, task, interference: float = 0.0) -> float:
     """
     Compute the full communication delay for a task, including
     upload queue contention at the UAV.
@@ -100,11 +101,12 @@ def compute_communication_delay(user, uav, task) -> float:
         user: User object.
         uav:  UAV object.
         task: Task object.
+        interference: Interference from other transmitting users.
 
     Returns:
         Effective upload time in seconds (including queue wait).
     """
-    raw_time = compute_raw_upload_time(user, uav, task)
+    raw_time = compute_raw_upload_time(user, uav, task, interference=interference)
     # Enqueue in the UAV's upload queue — returns cumulative delay
     effective_delay = uav.enqueue_upload(task, raw_time)
     return effective_delay

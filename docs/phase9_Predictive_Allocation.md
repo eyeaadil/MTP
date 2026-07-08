@@ -1,20 +1,24 @@
-# Phase 9: Predictive Resource Allocation (STD3)
+# Phase 9: Future-Aware STD3 Resource Allocation
 
 ## Overview
-Phase 9 handles continuous, microscopic CPU allocation. While Phase 8 (MDDQN) acts as a traffic cop determining *which* tasks get into the processor, Phase 9 (STD3) acts as the system kernel, deciding *exactly how much CPU power* (a continuous decimal percentage) each of those scheduled tasks should receive to maximize efficiency.
+Phase 9 is the final Continuous Execution layer of the predictive pipeline. Once Phase 8 determines *which* tasks are allowed to upload, Phase 9 determines *what fraction* of the UAV's CPU clock cycles each uploaded task receives. In an environment with Pareto heavy-tailed workloads, treating all tasks equally guarantees deadline failures. This phase uses an advanced continuous Reinforcement Learning algorithm to dynamically allocate CPU fractions to hit strict deadlines.
 
 ## What is Implemented
-1. **STD3 Neural Network (`std3_agent.py`):** The Soft-Twin Delayed Deep Deterministic Policy Gradient algorithm. This is a highly advanced, actor-critic Deep Reinforcement Learning model designed specifically to output continuous action vectors (e.g., percentages between 0.0 and 1.0).
-2. **Actor-Critic Architecture:** The "Actor" network proposes a specific CPU percentage allocation for a task. The "Critic" network evaluates that proposal based on the task's latency requirements and the UAV's overall CPU capacity constraint.
-3. **Soft-Twin Updates:** Implements target networks with polyak averaging (soft updates) to ensure mathematical stability during the highly volatile training process.
+1. **STD3 Architecture (Softmax Twin-Delayed DDPG):**
+   - **Softmax Actor:** The output layer of the actor network applies a Softmax function, mathematically guaranteeing that the assigned CPU fractions for all running tasks sum to exactly 1.0 (preventing impossible over-allocation).
+   - **Twin Delayed DDPG (TD3):** Combats the overestimation bias of standard DDPG by using two critic networks (taking the minimum of their Q-values) and delaying the actor updates.
+2. **35-Dimensional Future-Aware State Space:** The agent fuses the instantaneous urgencies of the tasks (time remaining until deadline), the physical UAV load, the Informer predictions, and the Generative Scenario probabilities into a single massive observation vector.
+3. **Reward Engineering:** Penalizes deadline misses heavily, rewards throughput, and offers bonuses for finishing tasks right before a predicted traffic surge.
+4. **Baselines Compared:** Evaluates against Equal Allocation, Random Allocation, and non-predictive Base_STD3.
 
 ## How it Works
-1. Phase 8 passes a list of 8 high-priority tasks to the UAV's CPU.
-2. The STD3 model reads the exact computational requirement (Megacycles) of each task.
-3. The model outputs a continuous allocation vector, for example: `[0.30, 0.15, 0.05, 0.20, 0.10, 0.10, 0.05, 0.05]`.
-4. This means Task 1 receives exactly 30% of the UAV's CPU clock speed, while Task 3 only receives 5%.
-5. This prevents the traditional error of allocating equal CPU power to unequal tasks, eliminating processing bottlenecks.
+1. Similar to Phase 8, `main_train.py` trains the continuous policy over thousands of episodes.
+2. In each time slot, the UAV evaluates all tasks currently in its processing queue.
+3. The STD3 agent outputs a continuous vector (e.g., `[0.1, 0.7, 0.2]`), directing 70% of the CPU to the second task.
+4. The simulation processes the tasks using these fractions. If a heavy-tailed Pareto task is blocking the queue, the agent learns to starve it momentarily to push through smaller, urgent tasks.
 
 ## Expected Output in Graphs
-*   **Load Balance Index vs Number of Users:** A bar chart comparing the variance of CPU queues across the network. Because STD3 allocates CPU power perfectly proportionally to task requirements, the variance is minimized, resulting in the lowest Load Balance Index for the Proposed Framework.
-*   **Actor/Critic Loss Curve:** Training dashboard graphs proving the continuous policy gradient successfully optimized without catastrophic forgetting.
+The Phase 9 evaluation dashboard provides visual proof of intelligent continuous control:
+- **Training Convergence:** Reward climbing from massive negatives to steady positives, alongside decreasing Critic Loss.
+- **Success & Failure Rates:** Proves the Future-Aware STD3 hits the highest success rate (~83%) in a highly congested baseline.
+- **Allocation Stacked Area Charts:** The most compelling visual. It shows how "Equal" allocation draws flat, straight lines, while "Future-Aware STD3" creates sharp, jagged spikes as it dynamically routes 100% of the CPU to specific tasks right before deadlines or predicted network surges.

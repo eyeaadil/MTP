@@ -167,9 +167,10 @@ Numbers quoted below come from the committed `results/` CSVs in this repository.
 that every later phase observes and tries to improve.
 
 **What is used / implemented:**
-- 4 UAVs on a 5 km × 5 km grid, 100–500 ground users (Random-Waypoint mobility).
-- **Poisson** task generation (λ = 2 tasks/user/slot), 100 time slots.
-- **Shannon-Hartley** communication model (distance, bandwidth, noise → data rate).
+- 4 UAVs on a 5 km × 5 km grid, 100–500 ground users (Random-Waypoint mobility biased by hotspots).
+- **MMPP** (Markov-Modulated Poisson Process) bursty task generation + **Pareto** heavy-tailed compute workloads.
+- **Shannon-Hartley SINR** communication model (incorporating Co-Channel Interference from active users).
+- **Cold-Start Cache Penalties** simulating container pull delays for cache misses.
 - **FCFS** uplink + compute queues on each UAV; tracks CPU load, energy, deadlines.
 - Metrics: delay, throughput, success/failure rate, load-balance std-dev.
 
@@ -177,9 +178,9 @@ that every later phase observes and tries to improve.
 
 | Graph | What it shows | Conclusion to read from it |
 |-------|---------------|----------------------------|
-| `users_vs_delay.png` | Avg task delay vs user count | Delay explodes **super-linearly**: 7 s → 27 s → 70 s → **255 s** at 500 users. A reactive network buckles under load — this is the *problem statement*. |
-| `users_vs_success_rate.png` | % tasks finishing before deadline | Success rate **collapses** 81.6% → 52.7% → 36.4% → **21.5%**. Most tasks miss deadlines once the network is busy. |
-| `users_vs_throughput.png` | Successful tasks/sec | Throughput **saturates** at a hard ceiling (~218 tasks/s). Beyond ~250 users, adding users does *not* add throughput — the "knee" of capacity. |
+| `users_vs_delay.png` | Avg task delay vs user count | Delay grows exponentially: ~1.4 s → ~3.9 s at 500 users. Due to physical non-linearities (CCI, Pareto hogs), a reactive network bottlenecks hard under load. |
+| `users_vs_success_rate.png` | % tasks finishing before deadline | Success rate **collapses** from ~93% → ~75% at 500 users. The baseline FCFS system cannot hit deadlines under heavy interference and workload spikes. |
+| `users_vs_throughput.png` | Successful tasks/sec | Throughput **saturates** as queues fill. Beyond 300 users, adding users mostly just adds failures. |
 | `uav_load_distribution.png` | Tasks processed per UAV (bar) | Load is **uneven** across the 4 UAVs — hotspot UAVs do far more work than others (poor load balance). |
 | `cpu_utilization.png` | CPU % per UAV (bar) | Hotspot UAVs run at/near **100% CPU saturation** while others sit underused — wasted capacity. |
 
@@ -313,9 +314,9 @@ traffic, especially as the network scales.
 user movement — instead of waiting for the connection to drop.
 
 **What is used / implemented:**
-- **Overload anticipation** from future scenarios (which UAV will spike next).
-- **Proactive handover** to the optimal target UAV before the source crashes.
-- A **migration cost function** weighing bandwidth cost vs delay penalty of staying put.
+- **Hybrid Trigger System:** Blends **proactive anticipation** (from Phase 4 scenarios) with **reactive safety nets** (for unpredicted spikes).
+- **Cost-Benefit Replanning Engine:** Calculates a rigorous trade-off weighing the **mesh relay distance penalty** (wireless transfer cost) against queue delay.
+- **Cache-Aware Synchronization:** Synchronizes tightly with Phase 5 to reduce migration weight if the target UAV already has the container.
 - Baselines compared: **No Migration, Reactive, Random, Predictive**; users 100–500.
 
 **Graphs & conclusions** (in `results/dashboard/`):

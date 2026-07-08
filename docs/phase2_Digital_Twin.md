@@ -1,19 +1,22 @@
-# Phase 2: Digital Twin Construction
+# Phase 2: Digital Twin & Monitoring
 
 ## Overview
-Phase 2 introduces the **Generative Digital Twin (GDT)**. In a traditional network, if an AI scheduler wants to optimize the network, it has to constantly query the physical UAVs, causing massive communication overhead and delay. The Digital Twin solves this by creating a perfect, synchronized virtual replica of the physical environment in a centralized server.
+Phase 2 builds the **Perception Layer** of the framework. It creates a live virtual replica ("Digital Twin") of the physical UAV-MEC network built in Phase 1. This Twin acts as the "brain's memory," allowing downstream artificial intelligence models (like the Informer in Phase 3) to reason globally about the network's state without the high communication overhead of querying every individual physical UAV continuously.
 
 ## What is Implemented
-1. **State Synchronization Engine (`global_state.py`):** A centralized memory store that tracks the instantaneous parameters of the Physical Simulator.
-2. **Historical Time-Series Logger:** A mechanism that records the network state across continuous time slots to build a historical dataset.
-3. **Data Features Captured:**
-   - Physical coordinates of all UAVs and Hotspots.
-   - Live CPU Queue lengths of every UAV.
-   - Cache hit ratios and task request frequencies.
+1. **Telemetry Agents:** Scripts simulating monitoring daemons that scrape granular state data (CPU utilization, queue lengths, active tasks, bandwidth) from the Physical Simulator.
+2. **Central Twin State Registry:** A synchronized state manager that aggregates telemetry from all UAVs and Users into a unified global view.
+3. **Sync Error Simulation:** The Twin is not magic—it acknowledges the speed of light and network latency. We model **sync delay**, where the Twin's state slightly lags behind the ground-truth physical state, ensuring that downstream AI learns to be robust to imperfect, slightly stale data.
+4. **Data Export for Machine Learning:** The Twin exports its historical state as rich JSON/CSV datasets (`twin_state_history_Nusers.csv`). This structured time-series data is the exact input corpus required to train the Generative AI forecasting models.
 
 ## How it Works
-At the end of every physical time slot ($t$), the Physical Simulator broadcasts its state to the Digital Twin. The Digital Twin maps these physical properties into vectorized memory arrays. When the AI models (in Phases 3, 4, 8, and 9) need to make decisions, they query the *Virtual Twin* instead of the physical UAVs. This allows the AI to run thousands of complex simulations instantly with zero physical network overhead.
+1. The Physical Simulator steps forward in time.
+2. At configured intervals, the Twin polls the physical entities.
+3. The Twin records the spatial coordinates of UAVs/Users, current CPU loads, channel SINR, and backhaul status.
+4. A consistency check is run to evaluate the mismatch between the Twin's cached state and the instantaneous physical state.
 
 ## Expected Output in Graphs
-Because the Digital Twin is an architectural middleware layer rather than an optimization algorithm, its primary output is data consistency.
-*   **Validation Output:** Mathematical synchronization error logs showing $Error \approx 0$, proving that the Virtual State perfectly matches the Physical State before AI forecasting begins.
+The Phase 2 dashboard generates a series of graphs at multiple scales (up to 500+ users) proving the Twin is a highly accurate, low-overhead mirror.
+- **Twin vs Real CPU / Throughput / Delay:** Visual overlays proving the Twin accurately tracks physical performance with only minor update-lag.
+- **Network Load Dynamics:** Captures the raw bursty task arrival signal (now driven by the MMPP models).
+- **Sync Error & Consistency:** Demonstrates that even at 500 users, consistency remains near 100%, proving the Twin is a trustworthy source of truth for the decision engine.

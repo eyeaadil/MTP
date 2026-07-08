@@ -35,7 +35,8 @@ from models.uav import UAV
 from models.task import Task
 from models.service import SERVICE_CATALOG, SERVICE_NAMES
 from simulator.association import associate_users_to_uavs
-from simulator.communication import compute_communication_delay
+from simulator.communication import compute_communication_delay, compute_distance_3d, compute_channel_gain
+from config import TRANSMIT_POWER
 
 class SimulationMode(enum.Enum):
     NORMAL = "NORMAL"
@@ -213,13 +214,17 @@ class SimulationEnvironment:
             base_lambda += self.rng.normal(0, TASK_ARRIVAL_RATE * 0.2)
             base_lambda = max(0.01, base_lambda)
 
-            # Generate tasks for each user
+            # Pass 1: Generate tasks and map transmitting users
+            temp_slot_tasks = []
+            transmitting_users = {}
+
             for user in self.users:
                 # User mobility biased by multiple hotspots
                 user.move(AREA_X, AREA_Y, self.hotspots)
+                user._update_traffic_state()
                 user.task_arrival_rate = max(0.01, base_lambda * self.rng.uniform(0.8, 1.2))
                 
-                n_tasks = self.rng.poisson(user.task_arrival_rate)
+                n_tasks = self.rng.poisson(user.dynamic_task_arrival_rate)
                 
                 # Re-associate user to nearest UAV due to movement
                 # Simple nearest calculation
@@ -227,26 +232,39 @@ class SimulationEnvironment:
                 nearest = min(distances, key=lambda x: x[1])[0]
                 user.associated_uav = nearest
                 
-                uav = self.uavs[user.associated_uav]
+                if n_tasks > 0:
+                    transmitting_users[user.user_id] = user
+                    uav = self.uavs[user.associated_uav]
 
-                for _ in range(n_tasks):
-                    task = self.generate_task(user, t)
-                    task.assigned_uav = uav.uav_id
+                    for _ in range(n_tasks):
+                        task = self.generate_task(user, t)
+                        task.assigned_uav = uav.uav_id
+                        temp_slot_tasks.append((user, uav, task))
 
-                    # Compute communication delay
-                    comm_delay = compute_communication_delay(user, uav, task)
-                    task.communication_delay = comm_delay
+            # Pass 2: Calculate CCI and enqueue tasks
+            for user, uav, task in temp_slot_tasks:
+                interference = 0.0
+                for other_user_id, other_user in transmitting_users.items():
+                    if other_user.user_id != user.user_id:
+                        dist = compute_distance_3d(other_user, uav)
+                        gain = compute_channel_gain(dist)
+                        # I = P_tx * g
+                        interference += TRANSMIT_POWER * gain
 
-                    # Add to UAV queue
-                    uav.add_task(task)
-                    slot_tasks.append(task)
+                # Compute communication delay with interference
+                comm_delay = compute_communication_delay(user, uav, task, interference=interference)
+                task.communication_delay = comm_delay
 
-                    # Record in user history
-                    user.record_request({
-                        "time_slot": t,
-                        "service": task.service_type,
-                        "task_id": task.task_id,
-                    })
+                # Add to UAV queue
+                uav.add_task(task)
+                slot_tasks.append(task)
+
+                # Record in user history
+                user.record_request({
+                    "time_slot": t,
+                    "service": task.service_type,
+                    "task_id": task.task_id,
+                })
 
             # First process communications for all UAVs to move tasks to task_queue
             slot_queue_total = 0

@@ -20,9 +20,12 @@ class User:
     x: float  # x-coordinate in meters
     y: float  # y-coordinate in meters
 
-    task_arrival_rate: float = TASK_ARRIVAL_RATE  # λ for Poisson distribution
+    task_arrival_rate: float = TASK_ARRIVAL_RATE  # Base λ for Poisson distribution
     associated_uav: Optional[int] = None  # UAV ID of associated UAV
     service_request_history: List[dict] = field(default_factory=list)
+    
+    # ── Traffic State ──
+    traffic_state: str = field(default_factory=lambda: random.choice(['Idle', 'Browsing', 'Streaming']))
 
     # ── Mobility State ──
     speed: float = 0.0 # current speed m/s
@@ -97,6 +100,26 @@ class User:
     def record_request(self, task_info: dict) -> None:
         """Record a service request in the user's history."""
         self.service_request_history.append(task_info)
+
+    def _update_traffic_state(self) -> None:
+        """Markov-Modulated Poisson Process (MMPP) state transition."""
+        transitions = {
+            'Idle': {'Idle': 0.95, 'Browsing': 0.04, 'Streaming': 0.01},
+            'Browsing': {'Idle': 0.10, 'Browsing': 0.85, 'Streaming': 0.05},
+            'Streaming': {'Idle': 0.05, 'Browsing': 0.15, 'Streaming': 0.80}
+        }
+        probs = transitions[self.traffic_state]
+        self.traffic_state = random.choices(list(probs.keys()), weights=list(probs.values()), k=1)[0]
+        
+    @property
+    def dynamic_task_arrival_rate(self) -> float:
+        """Returns the current task arrival rate based on the MMPP state."""
+        rates = {
+            'Idle': self.task_arrival_rate * 0.1,
+            'Browsing': self.task_arrival_rate * 1.0,
+            'Streaming': self.task_arrival_rate * 5.0
+        }
+        return rates[self.traffic_state]
 
     def __repr__(self) -> str:
         return (

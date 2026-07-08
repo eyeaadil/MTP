@@ -177,7 +177,8 @@ class UAV:
                 
             if task.cpu_cycles <= remaining_cycles:
                 # Process task
-                own_proc_time = task.cpu_cycles / active_cpu_capacity
+                is_cached = hasattr(self, 'cached_services') and task.service_type in self.cached_services
+                own_proc_time = compute_processing_delay(task, self, active_cpu_capacity=active_cpu_capacity, is_cached=is_cached)
                 cumulative_proc_time += own_proc_time
                 remaining_cycles -= task.cpu_cycles
 
