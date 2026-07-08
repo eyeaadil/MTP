@@ -1,0 +1,49 @@
+============================================================
+  FINAL ABLATION STUDY RESULTS
+============================================================
+
+--- Case 1 (No Twin) ---
+  Avg Delay: 5.0664 s
+  Throughput: 608895.00 MB
+  Cache Hit Ratio: 0.00%
+  Task Success Rate: 13.53%
+  Migration Success: 0.00%
+  Energy Consumed: 581186.00 J
+  Load Balance Idx: 0.5535
+
+--- Case 2 (No Scenarios) ---
+  Avg Delay: 1.9401 s
+  Throughput: 3369240.00 MB
+  Cache Hit Ratio: 47.40%
+  Task Success Rate: 74.87%
+  Migration Success: 94.66%
+  Energy Consumed: 304067.20 J
+  Load Balance Idx: 0.1627
+
+--- Case 3 (No Cache) ---
+  Avg Delay: 1.9406 s
+  Throughput: 3360540.00 MB
+  Cache Hit Ratio: 47.23%
+  Task Success Rate: 74.68%
+  Migration Success: 94.90%
+  Energy Consumed: 303881.90 J
+  Load Balance Idx: 0.1623
+
+--- Case 4 (No Migration) ---
+  Avg Delay: 0.9329 s
+  Throughput: 4168875.00 MB
+  Cache Hit Ratio: 73.95%
+  Task Success Rate: 92.64%
+  Migration Success: 0.00%
+  Energy Consumed: 259361.60 J
+  Load Balance Idx: 0.1959
+
+--- Case 5 (Proposed Framework) ---
+  Avg Delay: 0.6792 s
+  Throughput: 4486380.00 MB
+  Cache Hit Ratio: 73.85%
+  Task Success Rate: 99.70%
+  Migration Success: 94.92%
+  Energy Consumed: 302248.50 J
+  Load Balance Idx: 0.1441
+

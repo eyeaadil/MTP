@@ -1,0 +1,30 @@
+Model Summary
+=============
+Total Parameters:     95,821
+Trainable Parameters: 95,821
+Model Architecture:
+TimeMixerModel(
+  (value_embedding): Linear(in_features=80, out_features=64, bias=True)
+  (dropout): Dropout(p=0.2, inplace=False)
+  (layers): ModuleList(
+    (0-1): 2 x MultiScaleMixing(
+      (time_mix): Sequential(
+        (0): Linear(in_features=96, out_features=128, bias=True)
+        (1): GELU(approximate='none')
+        (2): Dropout(p=0.2, inplace=False)
+        (3): Linear(in_features=128, out_features=96, bias=True)
+      )
+      (feature_mix): Sequential(
+        (0): Linear(in_features=64, out_features=128, bias=True)
+        (1): GELU(approximate='none')
+        (2): Dropout(p=0.2, inplace=False)
+        (3): Linear(in_features=128, out_features=64, bias=True)
+      )
+      (norm1): LayerNorm((64,), eps=1e-05, elementwise_affine=True, bias=True)
+      (norm2): LayerNorm((64,), eps=1e-05, elementwise_affine=True, bias=True)
+      (dropout): Dropout(p=0.2, inplace=False)
+    )
+  )
+  (time_proj): Linear(in_features=96, out_features=12, bias=True)
+  (feature_proj): Linear(in_features=64, out_features=1, bias=True)
+)

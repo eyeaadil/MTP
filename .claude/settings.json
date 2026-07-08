@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls /home/acid/Desktop/UAV-MEC-DigitalTwin/phase4_Scenario_Generation/results/ 2>/dev/null; ls \"/home/acid/Desktop/UAV-MEC-DigitalTwin/phase1_Physical UAV-MEC Simulator/.venv/bin/python\" 2>/dev/null && echo VENV_OK)",
+      "Read(//usr/bin/**)",
+      "Bash(\"phase1_Physical UAV-MEC Simulator/.venv/bin/python\" /tmp/claude-1000/-home-acid-Desktop-UAV-MEC-DigitalTwin/628fce44-fca3-40f9-8304-36f4fe243ba5/scratchpad/smoke_phase5.py)",
+      "Bash(\"phase1_Physical UAV-MEC Simulator/.venv/bin/python\" -c \"import torch, sklearn, scipy; print\\('torch', torch.__version__\\)\")"
+    ]
+  }
+}

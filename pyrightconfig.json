@@ -1,0 +1,25 @@
+{
+    "venvPath": "phase1_Physical UAV-MEC Simulator",
+    "venv": ".venv",
+    "pythonVersion": "3.12",
+    "typeCheckingMode": "basic",
+    "executionEnvironments": [
+        {
+            "root": "phase1_Physical UAV-MEC Simulator",
+            "extraPaths": []
+        },
+        {
+            "root": "phase2_Digital_Twin",
+            "extraPaths": [
+                "phase1_Physical UAV-MEC Simulator"
+            ]
+        },
+        {
+            "root": "phase3_Generative_AI_Prediction",
+            "extraPaths": [
+                "phase1_Physical UAV-MEC Simulator",
+                "phase2_Digital_Twin"
+            ]
+        }
+    ]
+}

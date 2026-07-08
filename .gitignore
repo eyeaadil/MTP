@@ -1,0 +1,30 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*.pyo
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Large model files (regeneratable)
+*.pt
+*.pth
+*.onnx
+*.so
+*.dylib
+
+# Scratch files
+scratch.py
+scratch2.py
