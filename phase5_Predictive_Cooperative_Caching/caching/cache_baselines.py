@@ -169,12 +169,7 @@ class CachingSimulationWrapper:
     # ── Slot dynamics (mirrors the Phase 1/2 run loop) ───────────────────
 
     def _slot_lambda(self, t: int) -> float:
-        daily_trend = (config.TASK_ARRIVAL_RATE * 0.5) * math.sin(2 * math.pi * t / 240.0)
-        base_lambda = config.TASK_ARRIVAL_RATE + daily_trend
-        if 480 < (t % 1000) < 520:
-            base_lambda += config.TASK_ARRIVAL_RATE * 1.5
-        base_lambda += self.env.rng.normal(0, config.TASK_ARRIVAL_RATE * 0.2)
-        return max(0.01, base_lambda)
+        return config.get_dynamic_arrival_rate(t)
 
 
 
@@ -188,26 +183,29 @@ class CachingSimulationWrapper:
         local_cache = self.uav_caches[uav_id]
 
         if self.method == "Proposed":
-            # Cooperative-aware eviction: prefer evicting REPLICAS (services
-            # another UAV still holds — network coverage is preserved and a
-            # future request degrades only to a neighbor hit). Unique copies
-            # are evicted only if the incoming service's forecast popularity
-            # beats theirs; otherwise the fetch is not admitted.
-            expected = self.context.get('expected_popularities', {})
+            # Hybrid Coverage-Aware LRU Eviction
+            planned_cov = set(self.context.get('coverage', {}).get(uav_id, []))
+            
             while local_cache.get_used_capacity() + svc_size > local_cache.capacity_gb:
                 if not local_cache.services:
                     break
-                replicas = [s for s in local_cache.services
-                            if self._cached_elsewhere(s, uav_id)]
-                if replicas:
-                    victim = min(replicas, key=lambda s: (expected.get(s, 0.0), local_cache.services[s]['last_accessed']))
+                
+                # Priority 1: Evict a duplicate (cached elsewhere) that is NOT part of our planned coverage. (Uses Local LRU)
+                evictable_replicas = [s for s in local_cache.services 
+                                      if s not in planned_cov and self._cached_elsewhere(s, uav_id)]
+                if evictable_replicas:
+                    victim = min(evictable_replicas, key=lambda s: local_cache.services[s].get('last_accessed', 0))
                 else:
-                    weakest = min(local_cache.services.keys(),
-                                  key=lambda s: (expected.get(s, 0.0), local_cache.services[s]['last_accessed']))
-                    # Never refuse admission on a cache miss - a request proves immediate demand
-                    # even if the Holt forecaster hasn't caught up to the trend yet.
-                    victim = weakest
+                    # Priority 2: Evict ANY service not in planned coverage. (Uses Local LRU)
+                    evictable_any = [s for s in local_cache.services if s not in planned_cov]
+                    if evictable_any:
+                        victim = min(evictable_any, key=lambda s: local_cache.services[s].get('last_accessed', 0))
+                    else:
+                        # Priority 3: Absolute worst case, forced to evict planned coverage. (Uses Local LRU)
+                        victim = min(local_cache.services.keys(), key=lambda s: local_cache.services[s].get('last_accessed', 0))
+                        
                 local_cache.remove_service(victim)
+                
             local_cache.add_service(service_name, svc_size)
             return
 
@@ -294,11 +292,12 @@ class CachingSimulationWrapper:
             # Predictive learning + scenario-steered cooperative replanning.
             if self.method == "Proposed":
                 self.estimator.update(slot_service_counts)
+                holt_forecast = self.estimator.expected_popularities()
                 
                 if self.scenarios:
-                    self.context['expected_popularities'] = self.engine.derive_popularity_from_scenarios(self.scenarios)
+                    self.context['expected_popularities'] = self.engine.derive_popularity_from_scenarios(self.scenarios, holt_forecast)
                 else:
-                    self.context['expected_popularities'] = self.estimator.expected_popularities()
+                    self.context['expected_popularities'] = holt_forecast
                     
                 if t >= self.WARMUP_SLOTS and (t - self.WARMUP_SLOTS) % self.replan_interval == 0:
                     pred_hotspot = None
@@ -310,6 +309,10 @@ class CachingSimulationWrapper:
                     coverage, replicas = self.engine.build_cooperative_plan(
                         self.uav_caches, self.context['expected_popularities'],
                         predicted_hotspot=pred_hotspot, env_uavs=self.env.uavs)
+                    
+                    # ADD THIS LINE: Save the coverage plan to context
+                    self.context['coverage'] = coverage
+                    
                     self.engine.apply_plan(self.uav_caches, coverage, replicas,
                                            self.context['expected_popularities'])
 

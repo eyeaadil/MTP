@@ -78,24 +78,9 @@ class TwinSimulationEnvironment(SimulationEnvironment):
             # Evolve environment hotspots
             self.update_hotspots(t)
 
-            # NHPP load calculation from Phase 1
-            daily_trend = (config.TASK_ARRIVAL_RATE * 0.5) * math.sin(2 * math.pi * t / 240.0)
-            mode_modifier = 0.0
-            if self.mode == SimulationMode.PEAK:
-                mode_modifier = config.TASK_ARRIVAL_RATE * 1.5
-            elif self.mode == SimulationMode.DISASTER:
-                mode_modifier = config.TASK_ARRIVAL_RATE * 4.0
-            elif self.mode == SimulationMode.SPORTS_EVENT and 480 < (t % 1000) < 520:
-                mode_modifier = config.TASK_ARRIVAL_RATE * 3.0
-
-            base_lambda = config.TASK_ARRIVAL_RATE + daily_trend + mode_modifier
-            self.current_event_id = 0
-            if 480 < (t % 1000) < 520:
-                base_lambda += config.TASK_ARRIVAL_RATE * 1.5
-                self.current_event_id = 1
-
-            base_lambda += self.rng.normal(0, config.TASK_ARRIVAL_RATE * 0.2)
-            base_lambda = max(0.01, base_lambda)
+            # New NHPP logic from config
+            base_lambda = config.get_dynamic_arrival_rate(t)
+            self.current_event_id = 1 if 480 <= (t % 1000) <= 520 else 0
 
             # Generate tasks
             for user in self.users:

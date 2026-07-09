@@ -24,7 +24,6 @@ import config
 from config import (
     AREA_X, AREA_Y,
     NUM_UAVS, UAV_POSITIONS,
-    TASK_ARRIVAL_RATE,
     TASK_SIZE_MIN, TASK_SIZE_MAX,
     TASK_DEADLINE_MIN, TASK_DEADLINE_MAX,
     RANDOM_SEED,
@@ -79,8 +78,7 @@ class SimulationEnvironment:
             user = User(
                 user_id=i,
                 x=self.rng.uniform(0, AREA_X),
-                y=self.rng.uniform(0, AREA_Y),
-                task_arrival_rate=TASK_ARRIVAL_RATE,
+                y=self.rng.uniform(0, AREA_Y)
             )
             self.users.append(user)
 
@@ -217,55 +215,16 @@ class SimulationEnvironment:
         """
         t = getattr(self, 'current_time_slot', 0)
         
-        # --- NEW: RECURRING FLASH CROWD EVENT LOGIC ---
-        # Keep 80% of users swarming UAV 0 for 40 slots out of every 100 slots (e.g. 30-70, 130-170, 230-270)
-        cycle_slot = self.current_time_slot % 100
-        
-        if 30 <= cycle_slot < 70:
-            target_uav = self.uavs[0] # Target UAV 0
-            for user in self.users[:int(len(self.users) * 0.8)]:
-                # Continually force their target to stay near UAV 0
-                user.target_x = target_uav.x + np.random.uniform(-50, 50)
-                user.target_y = target_uav.y + np.random.uniform(-50, 50)
-                user.speed = user.max_speed # Keep running if pushed away
-                user.traffic_state = 'Streaming' # Keep spamming tasks
-                
-        # At slot 70 of the cycle, the event ends. Send them away.
-        elif cycle_slot == 70:
-            for user in self.users:
-                user.target_x = np.random.uniform(0, config.AREA_X)
-                user.target_y = np.random.uniform(0, config.AREA_Y)
-                user.traffic_state = 'Idle' # Stop spamming
-        # ------------------------------------
-        
         slot_tasks = []
         
         # Evolve environment
         self.update_hotspots(t)
         
-        # Non-Homogeneous Poisson Process (NHPP) for dynamic arrival rate lambda(t)
-        # lambda(t) = base + daily_trend + mode_specific_events + noise
-        daily_trend = (TASK_ARRIVAL_RATE * 0.5) * math.sin(2 * math.pi * t / 240.0)
-        
-        mode_modifier = 0.0
-        if self.mode == SimulationMode.PEAK:
-            mode_modifier = TASK_ARRIVAL_RATE * 1.5
-        elif self.mode == SimulationMode.DISASTER:
-            mode_modifier = TASK_ARRIVAL_RATE * 4.0
-        elif self.mode == SimulationMode.SPORTS_EVENT and 480 < (t % 1000) < 520:
-            mode_modifier = TASK_ARRIVAL_RATE * 3.0
-            
-        base_lambda = TASK_ARRIVAL_RATE + daily_trend + mode_modifier
+        # New NHPP logic from config
+        base_lambda = config.get_dynamic_arrival_rate(t)
         
         # Event spikes (Event ID)
-        self.current_event_id = 0
-        if 480 < (t % 1000) < 520:
-            base_lambda += TASK_ARRIVAL_RATE * 1.5
-            self.current_event_id = 1
-            
-        # Random noise for stochastic NHPP realization
-        base_lambda += self.rng.normal(0, TASK_ARRIVAL_RATE * 0.2)
-        base_lambda = max(0.01, base_lambda)
+        self.current_event_id = 1 if 480 <= (t % 1000) <= 520 else 0
 
         # Pass 1: Generate tasks and map transmitting users
         temp_slot_tasks = []

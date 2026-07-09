@@ -102,16 +102,20 @@ class DigitalTwinSynchronizer:
         # Network load = average queue length / load across UAVs
         if twin_uavs:
             network_load = sum(u.total_processed for u in twin_uavs) / len(twin_uavs)
+            max_queue_length = max(u.queue_length for u in twin_uavs)
         else:
             network_load = 0.0
+            max_queue_length = 0
 
         # Slot-level metrics
         if slot_tasks:
             avg_delay = sum(t.total_delay for t in slot_tasks) / len(slot_tasks)
+            max_delay = max(t.total_delay for t in slot_tasks)
             successful = sum(1 for t in slot_tasks if t.success)
             success_rate = successful / len(slot_tasks)
         else:
             avg_delay = 0.0
+            max_delay = 0.0
             successful = 0
             success_rate = 1.0
 
@@ -190,6 +194,8 @@ class DigitalTwinSynchronizer:
             network_load=network_load,
             throughput=throughput,
             avg_delay=avg_delay,
+            max_delay=max_delay,
+            max_queue_length=max_queue_length,
             success_rate=success_rate,
         )
         

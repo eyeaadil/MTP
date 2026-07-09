@@ -133,15 +133,17 @@ class DeploymentDashboard:
 
         colors = ['#C62828', '#1976D2', '#2E7D32', '#F9A825', '#6A1B9A']
         for i, uav_id in enumerate(before_coords):
-            bx, by = before_coords[uav_id]
-            ax_, ay_ = after_coords.get(uav_id, (bx, by))
+            before_pos = before_coords[uav_id]
+            bx, by = before_pos[0], before_pos[1]
+            after_pos = after_coords.get(uav_id, before_pos)
+            ax_, ay_ = after_pos[0], after_pos[1]
             c = colors[i % len(colors)]
             ax.scatter(bx, by, c=c, marker='x', s=110, zorder=4)
             ax.scatter(ax_, ay_, c=c, marker='o', s=140, edgecolor='black',
                        linewidth=0.8, zorder=4)
             ax.add_patch(plt.Circle((ax_, ay_), coverage_radius, color=c,
                                     alpha=0.08, zorder=1))
-            if abs(bx - ax_) + abs(by - ay_) > 1.0:
+            if abs(bx - ax_) + abs(by - ay_) > 300.0:
                 ax.annotate('', xy=(ax_, ay_), xytext=(bx, by),
                             arrowprops=dict(arrowstyle='->', color=c,
                                             lw=1.6, alpha=0.8))

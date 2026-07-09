@@ -88,7 +88,8 @@ def run_phase6():
     # Simulation parameters
     config.SIMULATION_TIME = 200
 
-    user_counts = [100, 200, 300, 400, 500]
+    # User counts for scaling simulation
+    user_counts = [500, 1000, 1500, 2000]
     methods = ["No Migration", "Random", "Reactive", "Predictive"]
     seeds = [42, 43, 44]  # Average over 3 seeds for robustness
 

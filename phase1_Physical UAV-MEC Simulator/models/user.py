@@ -9,8 +9,6 @@ import random
 from dataclasses import dataclass, field
 from typing import Optional, List
 
-from config import TASK_ARRIVAL_RATE
-
 
 @dataclass
 class User:
@@ -20,7 +18,7 @@ class User:
     x: float  # x-coordinate in meters
     y: float  # y-coordinate in meters
 
-    task_arrival_rate: float = TASK_ARRIVAL_RATE  # Base λ for Poisson distribution
+    task_arrival_rate: float = 0.05  # Base λ for Poisson distribution
     associated_uav: Optional[int] = None  # UAV ID of associated UAV
     service_request_history: List[dict] = field(default_factory=list)
     

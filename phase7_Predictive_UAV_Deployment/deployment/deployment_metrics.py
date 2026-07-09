@@ -18,6 +18,7 @@ class DeploymentMetrics:
         # Physical flight metrics
         self.total_distance_flown = 0.0  # meters
         self.total_energy_consumed = 0.0 # Joules (flight propulsion)
+        self.num_relocations = 0         # Number of times the swarm adopted a new plan
 
         # Time series (per slot) for the coverage-over-time figure
         self.coverage_history: List[float] = []

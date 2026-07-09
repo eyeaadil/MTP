@@ -137,15 +137,7 @@ class MigrationSimulationWrapper:
 
     def _slot_lambda(self, t: int) -> float:
         """NHPP arrival rate with daily trend + flash crowd spikes."""
-        daily_trend = (config.TASK_ARRIVAL_RATE * 0.5) * math.sin(
-            2 * math.pi * t / 240.0
-        )
-        base_lambda = config.TASK_ARRIVAL_RATE + daily_trend
-        # Flash crowd spike at t ∈ [80, 120]
-        if 80 < (t % 200) < 120:
-            base_lambda += config.TASK_ARRIVAL_RATE * 1.5
-        base_lambda += self.env.rng.normal(0, config.TASK_ARRIVAL_RATE * 0.2)
-        return max(0.01, base_lambda)
+        return config.get_dynamic_arrival_rate(t)
 
     # ── Migration mechanics ──────────────────────────────────────────────
 
@@ -167,97 +159,33 @@ class MigrationSimulationWrapper:
             "to_uav": to_uav,
         }
 
-    def _process_migrations(self) -> None:
+    def _process_migrations(self, t: int) -> None:
         """Advance in-flight migrations by 1 slot and complete if ready."""
         for uav_id in list(self.active_migrations.keys()):
             mig = self.active_migrations[uav_id]
             if mig is not None:
                 mig["remaining_delay"] -= 1.0
                 if mig["remaining_delay"] <= 0:
-                    self.registry.move_service(mig["service"], mig["to_uav"])
+                    self.registry.move_service(mig["service"], mig["to_uav"], current_time=t)
                     self.active_migrations[uav_id] = None
 
     # ── Predictive replanning ────────────────────────────────────────────
 
-    def _run_predictive_plan(self, time_slot: int) -> None:
-        """
-        Two-phase predictive migration:
-        Phase A (t=0): scenario-driven pre-placement from Phase 4 forecasts.
-        Phase B (t>0): hybrid observed-traffic + reactive replanning.
-          - Migrates services with highest accumulated relay penalties
-            (only when benefit > transfer cost).
-          - Also detects current overload and proactively redistributes.
-        """
-        if time_slot == 0:
-            # Scenario-driven pre-planning
-            plan = MigrationOptimizer.generate_migration_plan(
-                self.registry, self.scenarios, self.env.uavs
-            )
-        else:
-            plan = {}
-
-            # ── Part 1: Relay-penalty-driven migrations ──────────────────
-            candidates = []
-            for svc_name, uav_counts in self.relay_tracker.items():
-                for uav_id, total_relay in uav_counts.items():
-                    current_host = self.registry.get_service_location(svc_name)
-                    if current_host is not None and current_host != uav_id:
-                        # Cost-benefit: only migrate if accumulated relay penalty
-                        # exceeds 2x the one-time transfer cost
-                        size_gb = SERVICE_SIZES.get(svc_name, 1.0)
-                        transfer_cost = MigrationCostModel.calculate_transfer_delay(size_gb)
-                        if total_relay > transfer_cost * 2.0:
-                            candidates.append((svc_name, uav_id, current_host, total_relay))
-
-            candidates.sort(key=lambda x: x[3], reverse=True)
-
-            migrated = 0
-            for svc_name, target_uav, source_uav, _ in candidates:
-                if migrated >= 3:  # cap per replan cycle
-                    break
-                if svc_name in plan:
-                    continue
-                if self.active_migrations.get(source_uav) is not None:
-                    continue
-                plan[svc_name] = (source_uav, target_uav)
-                migrated += 1
-
-            # ── Part 2: Proactive overload prevention ────────────────────
-            # If a UAV has a queue > 8 tasks, move its heaviest service to
-            # the least loaded UAV (prevents congestion before it peaks).
-            for uav in self.env.uavs:
-                if migrated >= 5:
-                    break
-                if len(uav.task_queue) > 8 and self.active_migrations[uav.uav_id] is None:
-                    svcs = self.registry.get_services_on_uav(uav.uav_id)
-                    if not svcs:
-                        continue
-                    svc_to_move = max(svcs.keys(),
-                                       key=lambda s: SERVICE_SIZES.get(s, 0.0))
-                    if svc_to_move in plan:
-                        continue
-                    candidates_uavs = [u for u in self.env.uavs
-                                        if u.uav_id != uav.uav_id
-                                        and len(u.task_queue) < len(uav.task_queue) - 3
-                                        and self.active_migrations[u.uav_id] is None]
-                    if candidates_uavs:
-                        target = min(candidates_uavs, key=lambda u: len(u.task_queue))
-                        plan[svc_to_move] = (uav.uav_id, target.uav_id)
-                        migrated += 1
-
-            # Reset tracker after replanning
-            self.relay_tracker.clear()
-
-        for svc_name, (from_uav, to_uav) in plan.items():
-            self._start_migration(svc_name, from_uav, to_uav, time_slot)
+    def _run_predictive_plan(self, time_slot: int):
+        plan = MigrationOptimizer.generate_migration_plan(
+            self.registry, self.scenarios, self.env.uavs, current_time=time_slot,
+            current_users=len(self.env.users)
+        )
+        for svc_name, (src, tgt) in plan.items():
+            self._start_migration(svc_name, src, tgt, time_slot)
 
     # ── Reactive migration logic ─────────────────────────────────────────
 
     def _reactive_check(self, t: int) -> None:
         """Reactive: migrate a service away from overloaded UAVs."""
         for uav in self.env.uavs:
-            load_ratio = len(uav.task_queue) / max(1, 10)
-            if load_ratio > 0.8 and self.active_migrations[uav.uav_id] is None:
+            cpu_proxy = min(1.0, len(uav.task_queue) / 10.0)
+            if cpu_proxy > 0.60 and self.active_migrations[uav.uav_id] is None:
                 svcs = self.registry.get_services_on_uav(uav.uav_id)
                 if not svcs:
                     continue
@@ -307,7 +235,7 @@ class MigrationSimulationWrapper:
 
         for t in range(config.SIMULATION_TIME):
             # 1. Advance in-flight migrations
-            self._process_migrations()
+            self._process_migrations(t)
 
             # 2. Update hotspots and user mobility
             self.env.update_hotspots(t)
@@ -399,9 +327,10 @@ class MigrationSimulationWrapper:
                 elif self.method == "Random":
                     self._random_migration(t)
                 elif self.method == "Predictive" and self.scenarios:
-                    # Hybrid: always check for reactive overload (like Reactive)
+                    # ADD THIS LINE: Always protect the node with Reactive fallback
                     self._reactive_check(t)
-                    # Plus: periodic scenario-driven + observed-traffic replanning
+                    
+                    # Periodic scenario-driven replanning
                     if t >= self.WARMUP_SLOTS and \
                        (t - self.WARMUP_SLOTS) % self.REPLAN_INTERVAL == 0:
                         self._run_predictive_plan(t)

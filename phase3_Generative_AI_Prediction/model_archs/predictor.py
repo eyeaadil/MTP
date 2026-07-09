@@ -82,11 +82,14 @@ class Predictor:
         pred_abs_scaled = self.preprocessor.reconstruct_absolute(pred_scaled, anchor)
 
         pred_unscaled = self.preprocessor.inverse_transform_y(pred_abs_scaled)[0]  # (pred_len, c_out)
-        avg_pred = np.mean(pred_unscaled, axis=0)
+        
+        # Take the MAXIMUM value predicted in the horizon to ensure 
+        # the system reacts proactively to the worst-case incoming spike.
+        worst_case_pred = np.max(pred_unscaled, axis=0)
 
         pred_dict = {}
         for idx, col in enumerate(self.output_columns):
-            pred_dict[col] = max(0.0, float(avg_pred[idx]))
+            pred_dict[col] = max(0.0, float(worst_case_pred[idx]))
             
         pred_dict["_full_sequence"] = pred_unscaled
         pred_dict["_variance_sequence"] = var_scaled[0]  # Store raw variance scaled

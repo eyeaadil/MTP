@@ -35,31 +35,40 @@ class MigrationDecisionEngine:
 
     @staticmethod
     def get_expected_demand_per_uav(scenarios: List[Scenario],
-                                    uavs: List) -> Dict[int, float]:
-        """
-        Estimate per-UAV expected task demand based on scenario-weighted
-        hotspot proximity. Avoids centroid-averaging to support multimodal futures.
-        """
-        import numpy as np
+                                    uavs: List,
+                                    current_users: int = 1000) -> Dict[int, float]:
+        """Estimate per-UAV expected task demand based on spatial hotspots."""
         expected_demand_per_uav = {u.uav_id: 0.0 for u in uavs}
-        if not scenarios or not uavs:
-            return expected_demand_per_uav
+        
+        # DYNAMIC SCALING: Adjust AI scenario demand to actual live users
+        scale_factor = max(0.1, current_users / 1000.0)
 
+        distances = {}
         for sc in scenarios:
-            # Calculate distances to THIS specific scenario's hotspot (using 3D math, assuming user z=0)
-            hx, hy = sc.hotspot_location
-            distances = {u.uav_id: max(1.0, math.sqrt((u.x - hx)**2 + (u.y - hy)**2 + (u.z)**2)) for u in uavs}
-            inv_sum = sum(1.0 / d for d in distances.values())
+            if not hasattr(sc, 'hotspot_location'):
+                continue
             
-            # Determine demand weight for this scenario
-            avg_demand = float(np.mean(sc.task_demand)) if hasattr(sc, 'task_demand') and sc.task_demand else 0.0
+            # Apply the scale factor to the AI's predicted task demand
+            raw_avg = sum(sc.task_demand)/max(1, len(sc.task_demand)) if sc.task_demand else 0.0
+            avg_demand = raw_avg * scale_factor
+            
+            # Determine distances to THIS specific scenario's hotspot (using 3D math, assuming user z=0)
+            hx, hy = sc.hotspot_location
+            for u in uavs:
+                dist = math.hypot(u.x - hx, u.y - hy)
+                dist = max(1.0, dist)
+                distances[u.uav_id] = dist
+                
+            inv_sum = sum(1.0 / d for d in distances.values())
+            if inv_sum == 0:
+                inv_sum = 1.0
             
             for u in uavs:
                 weight = (1.0 / distances[u.uav_id]) / inv_sum
                 scenario_uav_demand = avg_demand * weight * len(uavs)
                 # Add weighted by scenario probability
                 expected_demand_per_uav[u.uav_id] += (scenario_uav_demand * sc.probability)
-                
+
         return expected_demand_per_uav
 
     @staticmethod

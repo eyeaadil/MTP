@@ -122,7 +122,7 @@ def run_phase4():
     print("  PHASE 4 — GENERATIVE SCENARIO CONSTRUCTION (CVAE)")
     print("=" * 60)
 
-    config.SIMULATION_TIME = 15000
+    config.SIMULATION_TIME = 1000
     num_users = 500
 
     # 1. Load the exact dataset used to train the Phase 3 models.
@@ -152,8 +152,8 @@ def run_phase4():
     # 4. Train the Conditional VAE on the historical joint dynamics.
     print("\n  [Phase 4] Training Conditional VAE on Twin history...")
     vae = VAEScenarioEngine(feature_names=VAE_FEATURES, horizon=PRED_LEN,
-                            latent_dim=16, beta=0.5, seed=config.RANDOM_SEED)
-    vae_history = vae.fit(df, epochs=60, batch_size=128)
+                            latent_dim=16, beta=0.1, seed=config.RANDOM_SEED)
+    vae_history = vae.fit(df, epochs=100, batch_size=128, kl_anneal_epochs=50)
 
     current_state = {f: float(df.iloc[-1][f]) for f in VAE_FEATURES}
 
@@ -176,8 +176,9 @@ def run_phase4():
 
     print(f"\n  Generated {len(scenarios)} Scenarios:")
     for sc in scenarios:
+        cpu_val = list(sc.cpu_usage.values())[0][-1] if sc.cpu_usage else 0.0
         print(f"    - {sc.label}: Demand={sc.task_demand[-1]:.0f}, "
-              f"CPU={sc.cpu_usage[-1]*100:.1f}%, Congestion={sc.congestion_level}, "
+              f"CPU={cpu_val*100:.1f}%, Congestion={sc.congestion_level}, "
               f"Prob={sc.probability*100:.1f}%")
         print(f"      Reasons: {', '.join(sc.explanation)}")
         if sc.recommendations:

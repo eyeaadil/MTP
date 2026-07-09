@@ -26,38 +26,13 @@ class ScenarioBuilder:
         self.classifier = classifier
         self.clf_features = clf_features
         
-    def build_scenarios(self, samples: List[Dict], predicted_state: Dict, users: List = None) -> List[Scenario]:
+    def build_scenarios(self, samples: List[Dict], predicted_state: Dict, users: List = None, latent_z: np.ndarray = None) -> List[Scenario]:
         """Cluster samples into K scenarios using GMM and build full objects."""
         
-        # 1. Extract multidimensional feature vectors for clustering
-        base_features = ["task_demand", "avg_delay", "avg_cpu_usage"]
-        available_features = [f for f in samples[0].keys()]
-        
-        # Dynamically append all UAV queue lengths
-        cluster_features = base_features + [f for f in available_features if f.startswith("queue_length_uav") or f.startswith("slot_cpu_uav")]
-        
-        # Ensure only available features are used
-        cluster_features = [f for f in cluster_features if f in samples[0]]
-        
-        if not available_features:
-            available_features = list(samples[0].keys())
-            available_features = [f for f in available_features if isinstance(samples[0][f], list)]
+        if latent_z is None:
+            raise ValueError("latent_z vectors must be provided for clustering.")
             
-        X = []
-        for s in samples:
-            vec = []
-            for f in available_features:
-                seq = s[f]
-                if not seq:
-                    vec.extend([0.0, 0.0, 0.0])
-                    continue
-                mean_val = np.mean(seq)
-                max_val = np.max(seq)
-                trend = seq[-1] - seq[0] if len(seq) > 1 else 0.0
-                vec.extend([mean_val, max_val, trend])
-            X.append(vec)
-            
-        X = np.array(X)
+        X = latent_z
         
         # Calculate global means for XAI
         global_means = {}

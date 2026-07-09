@@ -1,0 +1,22 @@
+{
+    "overall_mse": 110.34455871582031,
+    "overall_mae": 6.252461910247803,
+    "overall_rmse": 10.504501830920889,
+    "overall_r2": -3649.379638671875,
+    "overall_smape": 200.0,
+    "overall_nrmse": 1.5006431341171265,
+    "overall_explained_variance": -2359.682861328125,
+    "overall_forecast_bias": 6.243819713592529,
+    "queue_length_uav0_mse": 110.34455871582031,
+    "queue_length_uav0_mae": 6.252461910247803,
+    "queue_length_uav0_rmse": 10.504501830920889,
+    "queue_length_uav0_r2": -3649.379638671875,
+    "queue_length_uav0_smape": 200.0,
+    "queue_length_uav0_nrmse": 1.5006431341171265,
+    "queue_length_uav0_bias": 6.243819713592529,
+    "naive_baseline_mae": 0.0043209875002503395,
+    "naive_baseline_rmse": 0.1739163978268724,
+    "naive_baseline_smape": 200.0,
+    "queue_length_uav0_naive_rmse": 0.1739163978268724,
+    "queue_length_uav0_skill_vs_naive": -59.39972056791187
+}

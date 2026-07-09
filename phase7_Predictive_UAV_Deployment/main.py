@@ -82,7 +82,7 @@ def run_phase7():
     import numpy as np
 
     mean_keys = ["CoverageRatio", "AvgDelay", "ServedDelay", "SuccessRate",
-                 "Throughput", "EnergyConsumed", "DistanceFlown", "UncoveredTasks"]
+                 "Throughput", "EnergyConsumed", "DistanceFlown", "UncoveredTasks", "NumRelocations"]
 
     for users in user_counts:
         print(f"  Testing with {users} users (averaged over {len(seeds)} seeds):")
@@ -112,7 +112,7 @@ def run_phase7():
             results.append(summary)
             print(f"    {method:11}... Done. (Coverage: {summary['CoverageRatio']*100:5.1f}%, "
                   f"Delay: {summary['AvgDelay']:.3f}s, Success: {summary['SuccessRate']*100:5.1f}%, "
-                  f"Energy: {summary['EnergyConsumed']/1000:.1f}kJ)")
+                  f"Energy: {summary['EnergyConsumed']/1000:.1f}kJ, Relocations: {summary['NumRelocations']:.1f})")
         print()
 
     # ── Save results ─────────────────────────────────────────────────────
@@ -154,14 +154,15 @@ def run_phase7():
 
     # ── Summary table ────────────────────────────────────────────────────
     print(f"  {'Method':>11} | {'Coverage%':>9} | {'Avg Delay':>9} | "
-          f"{'Success%':>8} | {'Energy kJ':>9}")
-    print(f"  {'-'*11}-+-{'-'*9}-+-{'-'*9}-+-{'-'*8}-+-{'-'*9}")
+          f"{'Success%':>8} | {'Energy kJ':>9} | {'Relocations':>11}")
+    print(f"  {'-'*11}-+-{'-'*9}-+-{'-'*9}-+-{'-'*8}-+-{'-'*9}-+-{'-'*11}")
     for m in methods:
         rows = df[df['Method'] == m]
         print(f"  {m:>11} | {rows['CoverageRatio'].mean()*100:>8.1f}% | "
               f"{rows['AvgDelay'].mean():>8.3f}s | "
               f"{rows['SuccessRate'].mean()*100:>7.1f}% | "
-              f"{rows['EnergyConsumed'].mean()/1000:>9.1f}")
+              f"{rows['EnergyConsumed'].mean()/1000:>9.1f} | "
+              f"{rows['NumRelocations'].mean():>11.1f}")
 
     print(f"\n  Experiment results saved to {csv_path}")
     print(f"  Dashboard plots saved to {os.path.join(results_dir, 'dashboard')}\n")

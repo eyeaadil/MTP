@@ -17,6 +17,11 @@ from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 from torch.cuda.amp import autocast, GradScaler
 from typing import Tuple
 
+def peak_weighted_mse(pred, target):
+    base_loss = (pred - target) ** 2
+    # Multiply the loss by the target size (so larger spikes have higher penalties)
+    weight = 1.0 + (target * 2.0) 
+    return (base_loss * weight).mean()
 
 class ModelTrainer:
     """Trainer for Time-Series models."""
@@ -26,8 +31,8 @@ class ModelTrainer:
         self.learning_rate = learning_rate
         self.epochs = epochs
         self.optimizer = AdamW(model.parameters(), lr=learning_rate)
-        # SmoothL1Loss (Huber) to prevent gradient explosions from extreme traffic spikes
-        self.criterion = nn.SmoothL1Loss(reduction='none' if feature_weights else 'mean')
+        # Mean Squared Error (MSE) forces the model to care about high peaks
+        self.criterion = peak_weighted_mse
         self.feature_weights = torch.tensor(feature_weights, dtype=torch.float32) if feature_weights else None
         
         self.scaler = GradScaler() if torch.cuda.is_available() else None
@@ -120,14 +125,11 @@ class ModelTrainer:
                 if self.scaler:
                     with autocast():
                         mean, variance = self.model(batch_X)
-                        if isinstance(self.criterion, nn.GaussianNLLLoss):
-                            loss_unreduced = self.criterion(mean, batch_Y, variance)
-                        else:
-                            loss_unreduced = self.criterion(mean, batch_Y)
+                        loss_unreduced = self.criterion(mean, batch_Y)
                         if self.feature_weights is not None:
                             weights = self.feature_weights.to(loss_unreduced.device)
                             loss_unreduced = loss_unreduced * weights
-                        loss = loss_unreduced.mean()
+                        loss = loss_unreduced.mean() if hasattr(loss_unreduced, 'mean') else loss_unreduced
                     
                     self.scaler.scale(loss).backward()
                     self.scaler.unscale_(self.optimizer)
@@ -136,16 +138,13 @@ class ModelTrainer:
                     self.scaler.update()
                 else:
                     mean, variance = self.model(batch_X)
-                    if isinstance(self.criterion, nn.GaussianNLLLoss):
-                        loss_unreduced = self.criterion(mean, batch_Y, variance)
-                    else:
-                        loss_unreduced = self.criterion(mean, batch_Y)
+                    loss_unreduced = self.criterion(mean, batch_Y)
                     
                     if self.feature_weights is not None:
                         weights = self.feature_weights.to(loss_unreduced.device)
                         loss_unreduced = loss_unreduced * weights
                         
-                    loss = loss_unreduced.mean()
+                    loss = loss_unreduced.mean() if hasattr(loss_unreduced, 'mean') else loss_unreduced
                     loss.backward()
                     torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
                     self.optimizer.step()
@@ -158,16 +157,13 @@ class ModelTrainer:
             self.model.eval()
             with torch.no_grad():
                 val_mean, val_variance = self.model(X_val)
-                if isinstance(self.criterion, nn.GaussianNLLLoss):
-                    val_loss_unreduced = self.criterion(val_mean, Y_val, val_variance)
-                else:
-                    val_loss_unreduced = self.criterion(val_mean, Y_val)
+                val_loss_unreduced = self.criterion(val_mean, Y_val)
                 
                 if self.feature_weights is not None:
                     weights = self.feature_weights.to(val_loss_unreduced.device)
                     val_loss_unreduced = val_loss_unreduced * weights
                     
-                val_loss = val_loss_unreduced.mean().item()
+                val_loss = val_loss_unreduced.mean().item() if hasattr(val_loss_unreduced, 'mean') else val_loss_unreduced.item()
             val_losses.append(val_loss)
             
             # Step the CosineAnnealingLR scheduler

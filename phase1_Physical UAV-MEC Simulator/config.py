@@ -6,6 +6,7 @@ All simulation constants and parameters.
 
 import math
 import numpy as np
+import random
 
 # ─── Simulation Area ────────────────────────────────────────────────────────
 AREA_X = 5000  # meters
@@ -61,7 +62,24 @@ NOISE_POWER = 1e-10         # Watts  (-70 dBm)
 
 # ─── Task Generation ────────────────────────────────────────────────────────
 # Moderate Traffic Spikes
-TASK_ARRIVAL_RATE = 0.15     # 15% chance to generate task
+def get_dynamic_arrival_rate(current_slot: int, period: float = 240.0) -> float:
+    """Calculates arrival rate based on daily trends and specific event spikes."""
+    base_rate = 0.05
+    
+    # The Trend (Sine wave for daily rush hours)
+    time_wave = math.sin(2 * math.pi * current_slot / period)
+    seasonal_component = 0.15 * max(0, time_wave) 
+    
+    # The Event (Sudden burst of traffic between slots 480 and 520)
+    event_spike = 0.0
+    if 480 <= (current_slot % 1000) <= 520:
+        event_spike = 0.35 
+        
+    # The Noise (Random jitter)
+    random_jitter = random.uniform(-0.02, 0.02)
+    
+    final_rate = base_rate + seasonal_component + event_spike + random_jitter
+    return max(0.01, min(1.0, final_rate))
 
 TASK_SIZE_MIN = 0.1e6 * 8   # 0.1 MB in bits
 TASK_SIZE_MAX = 2.0e6 * 8   # 2.0 MB in bits

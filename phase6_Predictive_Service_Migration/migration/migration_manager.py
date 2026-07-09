@@ -18,6 +18,7 @@ class ServiceInstance:
     memory_usage_mb: float = 0.0
     active_users: int = 0
     is_stateful: bool = True
+    last_migrated_slot: int = -999  # <--- UPGRADE 1: Add Cooldown Tracker
 
 
 class ServiceRegistry:
@@ -37,10 +38,11 @@ class ServiceRegistry:
             return self.services[service_name].host_uav
         return None
         
-    def move_service(self, service_name: str, target_uav: int):
-        """Moves a service to a new UAV."""
+    def move_service(self, service_name: str, target_uav: int, current_time: int = 0):
+        """Moves a service to a new UAV and logs the time."""
         if service_name in self.services:
             self.services[service_name].host_uav = target_uav
+            self.services[service_name].last_migrated_slot = current_time
             
     def get_services_on_uav(self, uav_id: int) -> Dict[str, ServiceInstance]:
         """Returns all services currently hosted on a specific UAV."""

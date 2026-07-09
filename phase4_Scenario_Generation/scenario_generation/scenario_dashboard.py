@@ -86,6 +86,9 @@ def _plot_fan_charts(scenarios: List[Scenario], history_df, output_dir: str,
             vals = getattr(sc, attr)
             if not vals:
                 continue
+            if isinstance(vals, dict):
+                vals = list(vals.values())[0]
+                
             steps = np.arange(1, len(vals) + 1)
             color = SCENARIO_COLORS[i % len(SCENARIO_COLORS)]
             ax.plot(steps, vals, marker='o', markersize=3, linewidth=2, color=color,

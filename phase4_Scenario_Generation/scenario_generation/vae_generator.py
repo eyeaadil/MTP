@@ -28,42 +28,38 @@ from sklearn.preprocessing import StandardScaler
 
 
 class ConditionalVAE(nn.Module):
-    """Encoder/decoder pair over flattened (horizon x features) windows."""
+    """Encoder/decoder pair over temporal (horizon x features) windows."""
 
-    def __init__(self, window_dim: int, cond_dim: int, latent_dim: int = 16, hidden: int = 128):
+    def __init__(self, features: int, cond_dim: int, latent_dim: int = 16, hidden: int = 64):
         super().__init__()
-        self.encoder = nn.Sequential(
-            nn.Linear(window_dim + cond_dim, hidden),
-            nn.ReLU(),
-            nn.Linear(hidden, hidden // 2),
-            nn.ReLU(),
-        )
-        self.fc_mu = nn.Linear(hidden // 2, latent_dim)
-        self.fc_logvar = nn.Linear(hidden // 2, latent_dim)
+        # Use GRU for temporal encoding
+        self.encoder_gru = nn.GRU(input_size=features, hidden_size=hidden, batch_first=True)
+        self.encoder_mu = nn.Linear(hidden + cond_dim, latent_dim)
+        self.encoder_logvar = nn.Linear(hidden + cond_dim, latent_dim)
 
-        self.decoder = nn.Sequential(
-            nn.Linear(latent_dim + cond_dim, hidden // 2),
-            nn.ReLU(),
-            nn.Linear(hidden // 2, hidden),
-            nn.ReLU(),
-            nn.Linear(hidden, window_dim),
-        )
+        self.decoder_gru = nn.GRU(input_size=latent_dim + cond_dim, hidden_size=hidden, batch_first=True)
+        self.decoder_out = nn.Linear(hidden, features)
 
     def encode(self, x: torch.Tensor, c: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        h = self.encoder(torch.cat([x, c], dim=1))
-        return self.fc_mu(h), self.fc_logvar(h)
+        out, h_n = self.encoder_gru(x)
+        h = h_n.squeeze(0)  # (batch, hidden)
+        h_cond = torch.cat([h, c], dim=1)
+        return self.encoder_mu(h_cond), self.encoder_logvar(h_cond)
 
     def reparameterize(self, mu: torch.Tensor, logvar: torch.Tensor) -> torch.Tensor:
         std = torch.exp(0.5 * logvar)
         return mu + std * torch.randn_like(std)
 
-    def decode(self, z: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
-        return self.decoder(torch.cat([z, c], dim=1))
+    def decode(self, z: torch.Tensor, c: torch.Tensor, horizon: int) -> torch.Tensor:
+        zc = torch.cat([z, c], dim=1)
+        zc_seq = zc.unsqueeze(1).repeat(1, horizon, 1)
+        out, _ = self.decoder_gru(zc_seq)
+        return self.decoder_out(out)
 
-    def forward(self, x: torch.Tensor, c: torch.Tensor):
+    def forward(self, x: torch.Tensor, c: torch.Tensor, horizon: int):
         mu, logvar = self.encode(x, c)
         z = self.reparameterize(mu, logvar)
-        return self.decode(z, c), mu, logvar
+        return self.decode(z, c, horizon), mu, logvar
 
 
 class VAEScenarioEngine:
@@ -86,7 +82,7 @@ class VAEScenarioEngine:
 
         self.scaler = StandardScaler()
         self.model = ConditionalVAE(
-            window_dim=horizon * len(feature_names),
+            features=len(feature_names),
             cond_dim=len(feature_names),
             latent_dim=latent_dim,
             hidden=hidden,
@@ -98,12 +94,12 @@ class VAEScenarioEngine:
     # ── Training ─────────────────────────────────────────────────────────
 
     def _build_windows(self, values: np.ndarray) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Condition = state at t, target = flattened states t+1..t+H (scaled)."""
+        """Condition = state at t, target = states t+1..t+H (scaled)."""
         H, F = self.horizon, len(self.feature_names)
         conds, targets = [], []
         for i in range(len(values) - H):
             conds.append(values[i])
-            targets.append(values[i + 1: i + 1 + H].reshape(H * F))
+            targets.append(values[i + 1: i + 1 + H])
         return (
             torch.tensor(np.array(targets), dtype=torch.float32),
             torch.tensor(np.array(conds), dtype=torch.float32),
@@ -131,13 +127,13 @@ class VAEScenarioEngine:
 
         for epoch in range(epochs):
             # Linear KL warm-up prevents posterior collapse early in training.
-            beta_t = self.beta * min(1.0, (epoch + 1) / kl_anneal_epochs)
+            beta_t = min(self.beta, self.beta * (epoch / kl_anneal_epochs))
 
             self.model.train()
             ep_recon, ep_kl, ep_total = 0.0, 0.0, 0.0
             for batch_x, batch_c in loader:
                 optimizer.zero_grad()
-                recon, mu, logvar = self.model(batch_x, batch_c)
+                recon, mu, logvar = self.model(batch_x, batch_c, horizon=self.horizon)
                 recon_loss = nn.functional.mse_loss(recon, batch_x)
                 kl_loss = -0.5 * torch.mean(1 + logvar - mu.pow(2) - logvar.exp())
                 loss = recon_loss + beta_t * kl_loss
@@ -156,7 +152,7 @@ class VAEScenarioEngine:
 
             self.model.eval()
             with torch.no_grad():
-                recon, mu, logvar = self.model(X_val, C_val)
+                recon, mu, logvar = self.model(X_val, C_val, horizon=self.horizon)
                 val_recon = nn.functional.mse_loss(recon, X_val)
                 val_kl = -0.5 * torch.mean(1 + logvar - mu.pow(2) - logvar.exp())
                 self.history["val_loss"].append((val_recon + beta_t * val_kl).item())
@@ -170,13 +166,14 @@ class VAEScenarioEngine:
     # ── Generation ───────────────────────────────────────────────────────
 
     def generate(self, current_state: Dict[str, float], num_samples: int = 300,
-                 temperature: float = 1.0) -> np.ndarray:
+                 temperature: float = 1.0) -> Tuple[np.ndarray, np.ndarray]:
         """
         Sample `num_samples` future trajectories conditioned on the current state.
 
         Returns:
-            Array of shape (num_samples, horizon, num_features), unscaled and
-            clipped to physical bounds (rates >= 0, utilizations in [0, 1]).
+            Tuple of (trajectories, latent_z).
+            trajectories: Array of shape (num_samples, horizon, num_features).
+            latent_z: Array of shape (num_samples, latent_dim).
         """
         H, F = self.horizon, len(self.feature_names)
 
@@ -187,7 +184,7 @@ class VAEScenarioEngine:
         self.model.eval()
         with torch.no_grad():
             z = torch.randn(num_samples, self.latent_dim) * temperature
-            decoded = self.model.decode(z, cond).numpy()  # (N, H*F) scaled
+            decoded = self.model.decode(z, cond, horizon=H).numpy()  # (N, H, F) scaled
 
         trajectories = decoded.reshape(num_samples * H, F)
         trajectories = self.scaler.inverse_transform(trajectories).reshape(num_samples, H, F)
@@ -198,7 +195,7 @@ class VAEScenarioEngine:
             else:
                 trajectories[:, :, i] = np.maximum(trajectories[:, :, i], 0.0)
 
-        return trajectories
+        return trajectories, z.numpy()
 
     def to_sample_dicts(self, trajectories: np.ndarray) -> List[Dict]:
         """Convert (N, H, F) trajectories into the sample-dict format used by ScenarioBuilder."""

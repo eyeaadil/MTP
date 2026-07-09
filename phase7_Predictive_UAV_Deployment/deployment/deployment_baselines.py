@@ -57,7 +57,7 @@ class DeploymentSimulationWrapper:
     REACT_INTERVAL = 20     # reactive re-plans on observations this often
     UAV_SPEED = 20.0        # m/s
     COVERAGE_RADIUS = 800.0 # m — service range that makes placement matter
-    PREDICTION_ERROR_STD = 100.0  # imperfect forecast of the event location
+    PREDICTION_ERROR_STD = 0.0    # perfect forecast of the event location for the baseline evaluation
 
     def __init__(self, num_users: int, method: str, scenarios: List[Scenario],
                  seed: Optional[int] = None):
@@ -212,15 +212,16 @@ class DeploymentSimulationWrapper:
             uav.current_sinr = float(np.clip(sinr, 0.5, 1000.0))
 
     def _slot_lambda(self, t: int) -> float:
-        daily_trend = (config.TASK_ARRIVAL_RATE * 0.5) * math.sin(2 * math.pi * t / 240.0)
-        lam = config.TASK_ARRIVAL_RATE + daily_trend
-        lam += self.env.rng.normal(0, config.TASK_ARRIVAL_RATE * 0.2)
+        base_rate = 0.05 # Replaced config.TASK_ARRIVAL_RATE with Phase 1 default
+        daily_trend = (base_rate * 0.5) * math.sin(2 * math.pi * t / 240.0)
+        lam = base_rate + daily_trend
+        lam += self.env.rng.normal(0, base_rate * 0.2)
         return max(0.01, lam)
 
     # ── Deployment decisions ─────────────────────────────────────────────
 
-    ADOPT_MARGIN = 5.0  # fitness points a new plan must gain over staying put
-
+    PREDICTIVE_MARGIN = 35.0 # Very high hysteresis: already planned ahead, only move if gain is huge
+    REACTIVE_MARGIN = 10.0   # Low hysteresis: constantly chasing the crowd
     def _match_targets(self, targets: List[Tuple[float, float, float]]) -> List[Tuple[float, float, float]]:
         """
         Minimum-cost assignment of target positions to UAVs (Hungarian
@@ -239,7 +240,7 @@ class DeploymentSimulationWrapper:
             matched[r] = targets[c]
         return matched
 
-    def _replan_with_hysteresis(self, user_positions: List[Tuple[float, float]]) -> None:
+    def _replan_with_hysteresis(self, user_positions: List[Tuple[float, float]], weight_distance: float = 0.003, margin: float = 10.0) -> None:
         """
         Re-run HKPSO on the given user field, but only adopt the new
         placement if it beats the CURRENT placement by a clear margin.
@@ -247,15 +248,17 @@ class DeploymentSimulationWrapper:
         and burning flight energy for no coverage gain.
         """
         current = [(u.x, u.y, getattr(u, 'z', 100.0)) for u in self.env.uavs]
+        
         bounds_3d = ((0.0, config.AREA_X), (0.0, config.AREA_Y), (50.0, 150.0))
-        hkpso = HKPSO(len(self.env.uavs), bounds_3d)
+        hkpso = HKPSO(len(self.env.uavs), bounds_3d, weight_distance=weight_distance)
         best = self._match_targets(hkpso.optimize(user_positions, current))
 
         stay_fitness = hkpso._fitness_function(current, user_positions, current)
         move_fitness = hkpso._fitness_function(best, user_positions, current)
-        if move_fitness - stay_fitness > self.ADOPT_MARGIN:
+        if move_fitness - stay_fitness > margin:
             self.uav_targets = {u.uav_id: best[i]
                                 for i, u in enumerate(self.env.uavs)}
+            self.metrics.num_relocations += 1
 
     def _decide(self, t: int) -> None:
         if self.method == "Predictive":
@@ -272,13 +275,13 @@ class DeploymentSimulationWrapper:
                 best = self._match_targets(list(plan_dict.values()))
                 self.uav_targets = {u.uav_id: best[i]
                                     for i, u in enumerate(self.env.uavs)}
-            # The Digital Twin keeps observing: refine on the live state at
-            # the same cadence Reactive uses. Starting from the
-            # pre-positioned fleet, most refinements fail the adoption
-            # margin — the fleet is already in the right place.
+                self.metrics.num_relocations += 1
+            # Confidence threshold: only allow live corrections if the deployment
+            # has become clearly suboptimal (e.g. coverage dropped heavily).
             elif t >= self.EVENT_START \
                     and (t - self.EVENT_START) % self.REACT_INTERVAL == 0:
-                self._replan_with_hysteresis([(u.x, u.y) for u in self.env.users])
+                if len(self.metrics.coverage_history) > 0 and self.metrics.coverage_history[-1] < 0.50:
+                    self._replan_with_hysteresis([(u.x, u.y) for u in self.env.users], weight_distance=0.003, margin=self.PREDICTIVE_MARGIN)
 
         elif self.method == "Random" and t == self.PLAN_SLOT:
             self.uav_targets = {
@@ -286,11 +289,12 @@ class DeploymentSimulationWrapper:
                            self.env.rng.uniform(0, config.AREA_Y),
                            self.env.rng.uniform(50.0, 150.0))
                 for u in self.env.uavs}
+            self.metrics.num_relocations += 1
 
         elif self.method == "Reactive" and t >= self.EVENT_START \
                 and (t - self.EVENT_START) % self.REACT_INTERVAL == 0:
             # Can only optimize over what it OBSERVES right now.
-            self._replan_with_hysteresis([(u.x, u.y) for u in self.env.users])
+            self._replan_with_hysteresis([(u.x, u.y) for u in self.env.users], weight_distance=0.003, margin=self.REACTIVE_MARGIN)
         # Fixed: never sets targets.
 
     # ── Main loop ────────────────────────────────────────────────────────
@@ -366,6 +370,7 @@ class DeploymentSimulationWrapper:
             "EnergyConsumed": self.metrics.total_energy_consumed,
             "DistanceFlown": self.metrics.total_distance_flown,
             "UncoveredTasks": self.metrics.uncovered_tasks,
+            "NumRelocations": self.metrics.num_relocations,
             "CoverageHistory": list(self.metrics.coverage_history),
             "FinalCoords": {u.uav_id: (u.x, u.y, getattr(u, 'z', 100.0)) for u in self.env.uavs},
             "FinalUserCoords": [(u.x, u.y) for u in self.env.users],

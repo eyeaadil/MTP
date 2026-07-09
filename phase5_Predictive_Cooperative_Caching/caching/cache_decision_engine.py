@@ -15,7 +15,7 @@ futures are probable, the replanning interval shrinks so the caches are
 pre-warmed *before* the predicted surge arrives.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from collections import defaultdict
 
 from .cache_manager import UAVCache
@@ -87,15 +87,25 @@ class CacheDecisionEngine:
                              if getattr(s, 'congestion_level', 'Low') == 'High')
         return aggressive if high_risk_prob >= 0.2 else default
 
-    def derive_popularity_from_scenarios(self, scenarios: List) -> Dict[str, float]:
-        """Calculate expected popularity using Phase 4 scenario probabilities."""
-        expected_pop = defaultdict(float)
-        for sc in scenarios:
-            for svc_name, counts in sc.service_popularity.items():
-                # Expected value = Probability * Predicted Demand
-                max_demand = max(counts) if counts else 0
-                expected_pop[svc_name] += (sc.probability * max_demand)
-        return dict(expected_pop)
+    def derive_popularity_from_scenarios(self, scenarios: List, holt_forecast: Dict[str, float]) -> Dict[str, float]:
+        """Scale the Holt popularity forecast by the Phase 4 predicted demand surges."""
+        if not scenarios or not holt_forecast:
+            return holt_forecast
+
+        # 1. Calculate the expected total demand surge from Phase 4 scenarios
+        expected_total_demand = sum(sc.probability * max(sc.task_demand) 
+                                    for sc in scenarios if sc.task_demand)
+        
+        current_total_demand = sum(holt_forecast.values())
+
+        # 2. Find the surge multiplier (e.g., traffic is expected to double = 2.0)
+        surge_multiplier = 1.0
+        if current_total_demand > 0:
+            surge_multiplier = expected_total_demand / current_total_demand
+
+        # 3. Apply the surge multiplier to the highly-accurate Holt service distribution
+        expected_pop = {svc: pop * surge_multiplier for svc, pop in holt_forecast.items()}
+        return expected_pop
 
     def build_cooperative_plan(self, uav_caches: List[UAVCache],
                                expected_pop: Dict[str, float],
@@ -138,32 +148,52 @@ class CacheDecisionEngine:
         # (zero-forecast) services are still covered when space allows:
         # under drifting popularity today's cold content can trend again,
         # and keeping it costs nothing while capacity is spare.
-        for svc_name, _pop in ranked:
+        for idx, (svc_name, _pop) in enumerate(ranked):
             size = self.service_sizes.get(svc_name, 1.0)
             candidates = [uid for uid in coverage if used[uid] + size <= caps[uid]]
             if not candidates:
                 continue
             
-            if closest_uav_id is not None and closest_uav_id in candidates:
+            # Check if this service is in the Top 15% of most popular services
+            is_top_tier = idx < (len(ranked) * 0.15)
+            
+            # Only force top-tier services onto the Hotspot UAV
+            if is_top_tier and closest_uav_id is not None and closest_uav_id in candidates:
                 target = closest_uav_id
             else:
+                # Load-balance the remaining 85% of services across the least-loaded UAVs
                 target = min(candidates, key=lambda uid: used[uid])
                 
             coverage[target].append(svc_name)
             used[target] += size
 
-        # Pass 2 — replicate the hottest services into leftover capacity.
-        # Leave a 10% reactive buffer so the cache isn't 100% full, allowing new viral
-        # content to be admitted reactively without forcing immediate evictions.
+        # ---------------------------------------------------------
+        # UPGRADED PASS 2 — Opportunistic Replication & Abundance Mode
+        # ---------------------------------------------------------
         for svc_name, pop in ranked:
             if pop <= 0.0:
                 break
             size = self.service_sizes.get(svc_name, 1.0)
+            
             for uid in coverage:
-                if (svc_name not in coverage[uid] and svc_name not in replicas[uid]
-                        and used[uid] + size <= caps[uid] * 0.90):
-                    replicas[uid].append(svc_name)
-                    used[uid] += size
+                # 1. DYNAMIC BUFFER: Leave 10% free, but cap the free space at 0.25 GB max.
+                # This prevents wasting 2.0GB on a 20GB cache.
+                allowed_buffer = min(0.25, caps[uid] * 0.10)
+                max_allowed_usage = caps[uid] - allowed_buffer
+                
+                # Check if this UAV already has the service, or if it is queued for replicas
+                if svc_name not in coverage[uid] and svc_name not in replicas[uid]:
+                    
+                    # 2. ABUNDANCE MODE: If this UAV has massive capacity (e.g., > 5GB), 
+                    # we should aggressively cache everything locally to maximize 0.01s Local Hits
+                    if caps[uid] > 5.0 and used[uid] + size <= max_allowed_usage:
+                        replicas[uid].append(svc_name)
+                        used[uid] += size
+                        
+                    # Standard Mode for constrained drones: Only replicate if space permits
+                    elif used[uid] + size <= max_allowed_usage:
+                        replicas[uid].append(svc_name)
+                        used[uid] += size
 
         return coverage, replicas
 
@@ -186,17 +216,20 @@ class CacheDecisionEngine:
         for cache in uav_caches:
             planned_cov = coverage.get(cache.uav_id, [])
             evictable = [s for s in cache.services if s not in set(planned_cov)]
-            evictable.sort(key=lambda s: (expected_pop.get(s, 0.0), cache.services[s].get('last_accessed', 0)))  # weakest first, break ties with LRU
+            
+            # UPGRADE: Sort purely by LRU to protect local community interests. 
+            # Do not sort by global expected_pop.
+            evictable.sort(key=lambda s: cache.services[s].get('last_accessed', 0))
 
             for svc in planned_cov:
                 if cache.has_service(svc):
                     continue
                 size = self.service_sizes.get(svc, 1.0)
+                
                 while (cache.get_used_capacity() + size > cache.capacity_gb) and evictable:
-                    victim = evictable[0]
-                    if expected_pop.get(victim, 0.0) >= expected_pop.get(svc, 0.0):
-                        break  # victim is at least as valuable — keep it
-                    cache.remove_service(evictable.pop(0))
+                    victim = evictable.pop(0) # Safely pop the Least Recently Used item
+                    cache.remove_service(victim)
+                    
                 if cache.get_used_capacity() + size <= cache.capacity_gb:
                     cache.add_service(svc, size)
 

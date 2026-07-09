@@ -45,6 +45,8 @@ class TwinNetworkState:
     slot_task_demand: float = 0.0
     slot_throughput: float = 0.0
     slot_delay: float = 0.0
+    max_delay: float = 0.0
+    max_queue_length: int = 0
     avg_user_uav_distance: float = 0.0
     hotspot_density: float = 0.0
     avg_distance_to_hotspot: float = 0.0
@@ -94,6 +96,8 @@ class TwinNetworkState:
                 "slot_task_demand": self.slot_task_demand,
                 "slot_throughput": self.slot_throughput,
                 "slot_delay": self.slot_delay,
+                "max_delay": self.max_delay,
+                "max_queue_length": self.max_queue_length,
                 "avg_user_uav_distance": self.avg_user_uav_distance,
                 "hotspot_density": self.hotspot_density,
                 "avg_distance_to_hotspot": self.avg_distance_to_hotspot,
@@ -146,6 +150,8 @@ class TwinNetworkState:
             "hotspot_density": round(self.hotspot_density, 6),
             "avg_distance_to_hotspot": round(self.avg_distance_to_hotspot, 4),
             "users_inside_hotspot": self.users_inside_hotspot,
+            "max_delay": round(self.max_delay, 6),
+            "max_queue_length": self.max_queue_length,
         }
         
         # Calculate 5x5 spatial grid density for users

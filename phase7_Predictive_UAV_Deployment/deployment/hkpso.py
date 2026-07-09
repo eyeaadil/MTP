@@ -51,20 +51,23 @@ class HKPSO:
         covered_users = 0
         uav_loads = [0] * len(uav_positions)
         
+        uav_capacity = max(50, int(len(user_positions) * 0.35)) # Max 35% of total users per UAV
+        
         for ux, uy in user_positions:
-            min_dist = float('inf')
-            nearest_uav = -1
-            
+            # Find all UAVs in range, sorted by distance
+            distances = []
             for idx, (uav_x, uav_y, uav_z) in enumerate(uav_positions):
                 dist = math.sqrt((ux - uav_x)**2 + (uy - uav_y)**2 + (0 - uav_z)**2)
-                if dist < min_dist:
-                    min_dist = dist
-                    nearest_uav = idx
-                    
-            if min_dist <= self.R:
-                covered_users += 1
-                if nearest_uav != -1:
-                    uav_loads[nearest_uav] += 1
+                distances.append((dist, idx))
+            
+            distances.sort(key=lambda x: x[0])
+            
+            for dist, idx in distances:
+                if dist <= self.R:
+                    if uav_loads[idx] < uav_capacity:
+                        uav_loads[idx] += 1
+                        covered_users += 1
+                        break # User successfully covered by this UAV
                 
         coverage_ratio = covered_users / len(user_positions)
         
@@ -75,7 +78,8 @@ class HKPSO:
             lbi = statistics.stdev(uav_loads)
             
         # Weight LBI penalty so it forces UAVs to spread out but doesn't override coverage
-        weight_lbi = 0.2
+        # Set to 0.0 because the capacity limit already perfectly balances the load!
+        weight_lbi = 0.0
         lbi_penalty = lbi * weight_lbi
         
         # Energy/Distance penalty (to avoid unnecessary long flights)
@@ -85,12 +89,12 @@ class HKPSO:
                 dist = math.sqrt((uav_positions[i][0] - current_uav_positions[i][0])**2 + 
                                  (uav_positions[i][1] - current_uav_positions[i][1])**2 + 
                                  (uav_positions[i][2] - current_uav_positions[i][2])**2)
-                load_multiplier = uav_loads[i] if uav_loads else 1.0
-                movement_penalty += (dist * load_multiplier * self.weight_distance)
+                # Flight energy is based purely on physical distance flown.
+                movement_penalty += (dist * self.weight_distance)
             
         # Collision/Repulsion penalty (forces formation spacing)
         collision_penalty = 0.0
-        MIN_RADIO_SEPARATION = self.R * 1.2 # Keep them at least 1.2 radii apart
+        MIN_RADIO_SEPARATION = self.R * 0.4 # Allow UAVs to hover closer (400m) to share dense hotspots
         for i in range(len(uav_positions)):
             for j in range(i + 1, len(uav_positions)):
                 d = math.sqrt((uav_positions[i][0] - uav_positions[j][0])**2 + 

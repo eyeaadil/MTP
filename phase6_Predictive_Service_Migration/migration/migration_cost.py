@@ -16,9 +16,11 @@ class MigrationCostModel:
         """
         Calculates the time (in seconds) required to transfer the service container.
         """
-        size_mb = container_size_gb * 1024
+        # MEC LIVE MIGRATION: Transfer only the state delta (~10% of full container)
+        effective_size_gb = container_size_gb * 0.10
+        size_mb = effective_size_gb * 1024
+        
         # Delay = Size(MB) / Rate(MBps)
-        # Note: mbps is Megabits per second, MBps is Megabytes per second
         rate_MBps = transfer_rate_mbps / 8.0
         return size_mb / rate_MBps
         

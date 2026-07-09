@@ -22,14 +22,21 @@ class DeploymentOptimizer:
             
         future_positions = []
         
+        # Normalize squared probabilities
+        sum_sq = sum(s.probability ** 2 for s in scenarios)
+        
         for scen in scenarios:
-            # Calculate how many users belong to this specific scenario's probability
-            scen_users = int(total_future_users * scen.probability)
+            # FIX: Square the probability to heavily favor the dominant scenarios 
+            # and avoid getting stuck between two disjoint hotspots.
+            adjusted_prob = (scen.probability ** 2) / sum_sq
+            scen_users = int(total_future_users * adjusted_prob)
+            
             hx, hy = scen.hotspot_location
             
             for _ in range(scen_users):
-                x = max(self.hkpso.bounds[0][0], min(self.hkpso.bounds[0][1], random.gauss(hx, 250)))
-                y = max(self.hkpso.bounds[1][0], min(self.hkpso.bounds[1][1], random.gauss(hy, 250)))
+                # FIX: Tighten the Gaussian spread from 250 to 100 to create clear targets for K-Means
+                x = max(self.hkpso.bounds[0][0], min(self.hkpso.bounds[0][1], random.gauss(hx, 100)))
+                y = max(self.hkpso.bounds[1][0], min(self.hkpso.bounds[1][1], random.gauss(hy, 100)))
                 future_positions.append((x, y))
                 
         return future_positions

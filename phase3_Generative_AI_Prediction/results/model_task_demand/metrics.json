@@ -1,0 +1,22 @@
+{
+    "overall_mse": 2012.3289794921875,
+    "overall_mae": 39.47460174560547,
+    "overall_rmse": 44.858989951760925,
+    "overall_r2": -5.439306735992432,
+    "overall_smape": 80.39238739013672,
+    "overall_nrmse": 0.5277528166770935,
+    "overall_explained_variance": -1.1665375232696533,
+    "overall_forecast_bias": 36.541351318359375,
+    "task_demand_mse": 2012.3289794921875,
+    "task_demand_mae": 39.47460174560547,
+    "task_demand_rmse": 44.858989951760925,
+    "task_demand_r2": -5.439306735992432,
+    "task_demand_smape": 80.39238739013672,
+    "task_demand_nrmse": 0.5277528166770935,
+    "task_demand_bias": 36.541351318359375,
+    "naive_baseline_mae": 9.7660493850708,
+    "naive_baseline_rmse": 12.888673502850708,
+    "naive_baseline_smape": 33.44939422607422,
+    "task_demand_naive_rmse": 12.888673502850708,
+    "task_demand_skill_vs_naive": -2.4804970381039637
+}

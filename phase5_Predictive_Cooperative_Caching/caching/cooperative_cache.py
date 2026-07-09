@@ -27,7 +27,7 @@ class CooperativeCacheNetwork:
         ResultType is one of: "LocalHit", "NeighborHit", "CloudMiss"
         """
         import math
-        MESH_RANGE = 1000.0  # meters
+        MESH_RANGE = 6000.0  # meters
         
         # 1. Local Lookup
         local_cache = self.caches.get(requesting_uav_id)

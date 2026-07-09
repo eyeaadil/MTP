@@ -51,7 +51,7 @@ def run_phase3():
     config.SIMULATION_TIME = int(os.environ.get("PHASE3_SIM_TIME", "1000"))
     num_users = int(os.environ.get("PHASE3_NUM_USERS", "500"))
     learning_rate = float(os.environ.get("PHASE3_LR", "5e-4"))
-    force_rebuild = False # Force rebuild to reflect new preprocessing
+    force_rebuild = True # Force rebuild to reflect new preprocessing
 
     # Base columns to engineer from
     base_columns = [
@@ -60,11 +60,11 @@ def run_phase3():
         "task_demand"
     ]
     
-    # Targets (throughput is handled via naive persistence baseline)
+    # Targets
     all_targets = [
-        "queue_length_uav0_ema_10",
-        "avg_delay_ema_10",
-        "task_demand_ema_10"
+        "queue_length_uav0",
+        "avg_delay",
+        "task_demand"
     ]
 
     # 1-2. Build the engineered dataset — cached, because the twin simulation is

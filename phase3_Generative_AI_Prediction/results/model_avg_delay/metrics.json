@@ -1,0 +1,22 @@
+{
+    "overall_mse": 9.58292007446289,
+    "overall_mae": 2.8154001235961914,
+    "overall_rmse": 3.0956291887858423,
+    "overall_r2": -5.172694683074951,
+    "overall_smape": 71.40074157714844,
+    "overall_nrmse": 0.4543708860874176,
+    "overall_explained_variance": -0.6563783884048462,
+    "overall_forecast_bias": 2.6479129791259766,
+    "avg_delay_mse": 9.58292007446289,
+    "avg_delay_mae": 2.8154001235961914,
+    "avg_delay_rmse": 3.0956291887858423,
+    "avg_delay_r2": -5.172694683074951,
+    "avg_delay_smape": 71.40074157714844,
+    "avg_delay_nrmse": 0.4543708860874176,
+    "avg_delay_bias": 2.6479129791259766,
+    "naive_baseline_mae": 0.7369054555892944,
+    "naive_baseline_rmse": 0.9641911697461278,
+    "naive_baseline_smape": 28.619352340698242,
+    "avg_delay_naive_rmse": 0.9641911697461278,
+    "avg_delay_skill_vs_naive": -2.210596908495774
+}
