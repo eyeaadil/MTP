@@ -240,7 +240,7 @@ class DeploymentSimulationWrapper:
             matched[r] = targets[c]
         return matched
 
-    def _replan_with_hysteresis(self, user_positions: List[Tuple[float, float]], weight_distance: float = 0.003, margin: float = 10.0) -> None:
+    def _replan_with_hysteresis(self, user_positions: List[Tuple[float, float]], weight_distance: float = 2e-5, margin: float = 10.0) -> None:
         """
         Re-run HKPSO on the given user field, but only adopt the new
         placement if it beats the CURRENT placement by a clear margin.
@@ -268,7 +268,7 @@ class DeploymentSimulationWrapper:
                 # Pre-event flight is amortized over the whole event, so the
                 # proactive plan prices movement lower than live corrections.
                 bounds_3d = ((0.0, config.AREA_X), (0.0, config.AREA_Y), (50.0, 150.0))
-                optimizer = DeploymentOptimizer(len(self.env.uavs), bounds_3d, weight_distance=0.0005)
+                optimizer = DeploymentOptimizer(len(self.env.uavs), bounds_3d, weight_distance=5e-6)
                 forecast_users = self._sample_forecast_positions()
                 plan_dict = optimizer.generate_deployment_plan(
                     self.scenarios, {u.uav_id: (u.x, u.y, getattr(u, 'z', 100.0)) for u in self.env.uavs}, self.env.uavs)
@@ -281,7 +281,7 @@ class DeploymentSimulationWrapper:
             elif t >= self.EVENT_START \
                     and (t - self.EVENT_START) % self.REACT_INTERVAL == 0:
                 if len(self.metrics.coverage_history) > 0 and self.metrics.coverage_history[-1] < 0.50:
-                    self._replan_with_hysteresis([(u.x, u.y) for u in self.env.users], weight_distance=0.003, margin=self.PREDICTIVE_MARGIN)
+                    self._replan_with_hysteresis([(u.x, u.y) for u in self.env.users], weight_distance=2e-5, margin=self.PREDICTIVE_MARGIN)
 
         elif self.method == "Random" and t == self.PLAN_SLOT:
             self.uav_targets = {
@@ -294,7 +294,7 @@ class DeploymentSimulationWrapper:
         elif self.method == "Reactive" and t >= self.EVENT_START \
                 and (t - self.EVENT_START) % self.REACT_INTERVAL == 0:
             # Can only optimize over what it OBSERVES right now.
-            self._replan_with_hysteresis([(u.x, u.y) for u in self.env.users], weight_distance=0.003, margin=self.REACTIVE_MARGIN)
+            self._replan_with_hysteresis([(u.x, u.y) for u in self.env.users], weight_distance=2e-5, margin=self.REACTIVE_MARGIN)
         # Fixed: never sets targets.
 
     # ── Main loop ────────────────────────────────────────────────────────

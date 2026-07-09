@@ -89,20 +89,20 @@ class HKPSO:
                 dist = math.sqrt((uav_positions[i][0] - current_uav_positions[i][0])**2 + 
                                  (uav_positions[i][1] - current_uav_positions[i][1])**2 + 
                                  (uav_positions[i][2] - current_uav_positions[i][2])**2)
-                # Flight energy is based purely on physical distance flown.
-                movement_penalty += (dist * self.weight_distance)
+                # Quadratic flight energy penalty forces local adjustments over cross-map flights
+                movement_penalty += ((dist ** 2) * self.weight_distance)
             
         # Collision/Repulsion penalty (forces formation spacing)
         collision_penalty = 0.0
-        MIN_RADIO_SEPARATION = self.R * 0.4 # Allow UAVs to hover closer (400m) to share dense hotspots
+        MIN_RADIO_SEPARATION = self.R # Strict penalty for overlapping coverage areas
         for i in range(len(uav_positions)):
             for j in range(i + 1, len(uav_positions)):
                 d = math.sqrt((uav_positions[i][0] - uav_positions[j][0])**2 + 
                               (uav_positions[i][1] - uav_positions[j][1])**2 + 
                               (uav_positions[i][2] - uav_positions[j][2])**2)
                 if d < MIN_RADIO_SEPARATION:
-                    # Exponentially increasing penalty the closer they get
-                    collision_penalty += ((MIN_RADIO_SEPARATION - d) ** 2) * 0.5
+                    # Heavy exponentially increasing penalty the closer they get
+                    collision_penalty += ((MIN_RADIO_SEPARATION - d) ** 2) * 5.0
                     
         return (self.weight_coverage * coverage_ratio * 100.0) - movement_penalty - lbi_penalty - collision_penalty
         
@@ -117,8 +117,36 @@ class HKPSO:
             # If no users, don't move
             return current_uav_positions if current_uav_positions else []
             
-        # 1. Hybrid K-Means Initialization
-        kmeans_centroids = KMeansClusterer.find_clusters(user_positions, self.num_uavs, self.bounds[0][1], self.bounds[1][1])
+        # 1. Demand-Aware K-Means Initialization
+        uav_capacity = max(50, int(len(user_positions) * 0.35))
+        k = min(self.num_uavs, math.ceil(len(user_positions) / uav_capacity))
+        raw_centroids = KMeansClusterer.find_clusters(user_positions, k, self.bounds[0][1], self.bounds[1][1])
+        
+        # 2. Bipartite Matching
+        frozen_uavs = []
+        if current_uav_positions and raw_centroids:
+            from scipy.optimize import linear_sum_assignment
+            import numpy as np
+            cost = np.zeros((len(raw_centroids), len(current_uav_positions)))
+            for i, c in enumerate(raw_centroids):
+                for j, u in enumerate(current_uav_positions):
+                    cost[i][j] = math.sqrt((c[0]-u[0])**2 + (c[1]-u[1])**2)
+                    
+            row_ind, col_ind = linear_sum_assignment(cost)
+            assigned_uav_indices = set(col_ind)
+            frozen_uavs = [i for i in range(self.num_uavs) if i not in assigned_uav_indices]
+            
+            kmeans_centroids = []
+            for i in range(self.num_uavs):
+                if i in assigned_uav_indices:
+                    centroid_idx = row_ind[list(col_ind).index(i)]
+                    kmeans_centroids.append(raw_centroids[centroid_idx])
+                else:
+                    kmeans_centroids.append((current_uav_positions[i][0], current_uav_positions[i][1]))
+        else:
+            kmeans_centroids = raw_centroids
+            while len(kmeans_centroids) < self.num_uavs:
+                kmeans_centroids.append((self.bounds[0][1]/2, self.bounds[1][1]/2))
         
         # 2. Initialize Swarm
         swarm = Swarm(self.num_particles, self.num_uavs, self.bounds, initial_kmeans=kmeans_centroids)
@@ -135,4 +163,22 @@ class HKPSO:
             swarm.evaluate(fitness_func)
             swarm.optimize_step(w, self.c1, self.c2)
             
-        return swarm.get_best_deployment()
+            # Enforce frozen UAVs
+            if frozen_uavs and current_uav_positions:
+                for i in range(self.num_particles):
+                    for idx in frozen_uavs:
+                        if idx < self.num_uavs:
+                            swarm.particles[i].position[idx * 3] = current_uav_positions[idx][0]
+                            swarm.particles[i].position[idx * 3 + 1] = current_uav_positions[idx][1]
+                            swarm.particles[i].position[idx * 3 + 2] = current_uav_positions[idx][2]
+                            
+        # Ensure final global best also respects frozen UAVs
+        best_pos = swarm.get_best_deployment()
+        if frozen_uavs and current_uav_positions:
+            best_list = list(best_pos)
+            for idx in frozen_uavs:
+                if idx < self.num_uavs:
+                    best_list[idx] = current_uav_positions[idx]
+            return best_list
+            
+        return best_pos
